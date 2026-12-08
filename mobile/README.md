@@ -3,15 +3,13 @@
 Expo SDK 58 / React Native 0.88. The app talks only to the Worker API (`worker/`).
 
 ## Install on your phone
-1. Build the APK: `cd mobile/android && ./gradlew assembleRelease`. The output is copied to `mobile/dist/assistant-<date>.apk`.
+1. Build the APK: `cd mobile && npm run build:apk`.
+   - `npm run env` first writes `mobile/.env.local` (gitignored) with the production server URL and the API token from `.secrets/auth-token.txt`. Expo builds both into the app.
+   - The output is `mobile/android/app/build/outputs/apk/release/`. Copy it to `mobile/dist/` if you like.
 2. Copy the APK to the phone and open it. Allow "install unknown apps" for your file manager when Android asks.
-3. Open **Assistant**. It starts on **Settings**:
-   - **Server URL:** `https://pa-worker.<your-subdomain>.workers.dev`
-   - **Token:** the API token (the value in `.secrets/auth-token.txt` on your PC)
-   - Tap **Test connection** until it shows **Connected**, then **Save connection**.
-   - Set **Timezone** (e.g. `Asia/Dhaka`) and the brief/review times, then **Save preferences**.
+3. Open **Assistant**. It connects to your server straight away, with no setup.
 
-The URL and token are stored in the phone's secure storage. Nothing secret is built into the APK.
+**Settings → Connection** stays available as an override, e.g. for a local dev server or a new token. A saved override wins over the built-in values. This is a personal-use convenience until real sign-in replaces it.
 
 ## Using it
 - **Chat:**

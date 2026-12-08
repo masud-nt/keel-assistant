@@ -33,7 +33,9 @@
     "start": "expo start",
     "android": "expo run:android",
     "test": "jest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "env": "node scripts/write-env.mjs",
+    "build:apk": "npm run env && cd android && gradlew.bat assembleRelease"
   },
   "private": true,
   "jest": {
