@@ -50,7 +50,8 @@ export async function runAssistant(a: RunArgs): Promise<RunResult> {
 
   try {
     const res = await generateText({ model: a.model, system, messages, tools, stopWhen: isStepCount(MAX_STEPS) });
-    return { reply: res.text, receipt: receipt(), partial: false, steps: res.steps.length };
+    const reply = res.text.trim() || (changes.length ? "Done." : "");
+    return { reply, receipt: receipt(), partial: false, steps: res.steps.length };
   } catch (e) {
     if (changes.length > 0) return { reply: PARTIAL_REPLY, receipt: receipt(), partial: true, steps: -1 };
     throw new ModelUnavailableError(e);

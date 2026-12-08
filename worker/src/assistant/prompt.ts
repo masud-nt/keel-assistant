@@ -27,6 +27,19 @@ export function localNow(tz: string, now: Date): LocalNow {
   return { iso: `${date}T${time}:${parts.second}${off}`, weekday: parts.weekday, date, time };
 }
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** The next `days` local days after today, e.g. ["Wednesday 2026-12-09", ...]. Weak models need this for weekday maths. */
+export function upcomingDays(today: string, days = 14): string[] {
+  const [y, m, d] = today.split("-").map(Number);
+  const out: string[] = [];
+  for (let i = 1; i <= days; i++) {
+    const dt = new Date(Date.UTC(y, m - 1, d + i));
+    out.push(`${WEEKDAYS[dt.getUTCDay()]} ${dt.toISOString().slice(0, 10)}`);
+  }
+  return out;
+}
+
 export function buildSystemPrompt(p: {
   now: LocalNow;
   tz: string;
@@ -38,6 +51,7 @@ export function buildSystemPrompt(p: {
   return `You are the user's second memory. They tell you about their work and life across several companies and projects; you decide how to store it, using your tools, and keep it organised so nothing is forgotten.
 
 Today is ${p.now.weekday} ${p.now.date}, local time ${p.now.time} (${p.tz}). Current local timestamp: ${p.now.iso}.
+Upcoming days (use these, do not compute weekdays yourself): ${upcomingDays(p.now.date).join(", ")}.
 
 Rules:
 1. Resolve before you create. Before saving something that may already exist (a project, a person, a task you discussed before), call recall or list_items and reuse or update what you find. If remember answers {status:"exists"}, use that id.

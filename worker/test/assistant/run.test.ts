@@ -110,3 +110,18 @@ describe("runAssistant", () => {
     expect(r.steps).toBe(5);
   });
 });
+
+describe("prompt calendar and empty replies", () => {
+  it("system prompt lists the next days with weekday names (Tuesday 2026-12-08 → Friday 2026-12-11)", () => {
+    const p = buildSystemPrompt({ now: localNow("Asia/Dhaka", new Date("2026-12-08T04:00:00Z")), tz: "Asia/Dhaka", kinds: [], projects: [] });
+    expect(p).toContain("Friday 2026-12-11");
+    expect(p).toContain("Monday 2026-12-14");
+    expect(p).toContain("Tuesday 2026-12-22");
+  });
+
+  it("empty model text after writes → reply falls back to 'Done.'", async () => {
+    const model = scripted([call("remember", { kind: "idea", title: "x" }), text("")]);
+    const r = await runAssistant({ ...base(), model, userText: "idea x" });
+    expect(r.reply).toBe("Done.");
+  });
+});
