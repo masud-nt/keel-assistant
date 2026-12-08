@@ -7,6 +7,7 @@ import { entryEmbeddingText } from "../ai/embed";
 import { bearerAuth } from "./auth";
 import { ModelUnavailableError, type RunResult } from "../assistant/run";
 import { undoMessage, ChangedSinceError } from "../assistant/undo";
+import { IMAGE_MIMES, MAX_IMAGE_BYTES, newMediaKey, ownsKey, thumbKeyFor } from "../media/keys";
 
 export type AssistantCall = {
   owner: string;
@@ -202,6 +203,40 @@ export function createApp(deps: AppDeps) {
   app.put("/settings", async (c) => {
     const patch = await body(c, SettingsBody);
     return c.json(await deps.repo(c.env).putSettings(dev(c).owner, patch));
+  });
+
+  app.post("/upload", async (c) => {
+    const mime = (c.req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!IMAGE_MIMES[mime]) return c.json({ error: "unsupported_media_type" }, 415);
+    const len = Number(c.req.header("Content-Length") ?? "0");
+    if (len > MAX_IMAGE_BYTES) return c.json({ error: "too_large" }, 413);
+    const body = await c.req.arrayBuffer();
+    if (body.byteLength > MAX_IMAGE_BYTES) return c.json({ error: "too_large" }, 413);
+    if (body.byteLength === 0) throw new BadRequest("empty body");
+    const owner = dev(c).owner;
+    const thumbOf = c.req.query("thumb_of");
+    let key: string;
+    if (thumbOf) {
+      if (!ownsKey(owner, thumbOf) || !(await c.env.MEDIA.head(thumbOf))) throw new BadRequest("invalid thumb_of");
+      key = thumbKeyFor(thumbOf);
+    } else {
+      key = newMediaKey(owner, mime, new Date(), crypto.randomUUID());
+    }
+    await c.env.MEDIA.put(key, body, { httpMetadata: { contentType: mime } });
+    return c.json({ key, bytes: body.byteLength, mime }, 201);
+  });
+
+  app.get("/files/*", async (c) => {
+    const key = decodeURIComponent(c.req.path.slice("/files/".length));
+    if (!ownsKey(dev(c).owner, key)) return c.json({ error: "not_found" }, 404);
+    const obj = await c.env.MEDIA.get(key);
+    if (!obj) return c.json({ error: "not_found" }, 404);
+    return new Response(obj.body, {
+      headers: {
+        "Content-Type": obj.httpMetadata?.contentType ?? "application/octet-stream",
+        "Cache-Control": "private, max-age=31536000, immutable",
+      },
+    });
   });
 
   app.post("/recall", async (c) => {

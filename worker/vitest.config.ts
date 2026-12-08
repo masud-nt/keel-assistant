@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       main: "./src/index.ts",
-      miniflare: { compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"] },
+      miniflare: { compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat"], r2Buckets: ["MEDIA"] },
     }),
   ],
   test: { include: ["test/http/**/*.test.ts"] },

@@ -1,5 +1,6 @@
 export type Env = {
   AI: Ai;
+  MEDIA: R2Bucket;
   AUTH_TOKEN: string;
   OWNER_ID: string;
   SURREAL_URL: string;
