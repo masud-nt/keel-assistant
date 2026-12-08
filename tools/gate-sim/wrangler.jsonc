@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pa-gate-sim",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // Set GATE_TZ to your own IANA timezone before deploying (e.g. "Europe/London").
+  "vars": { "GATE_TZ": "UTC" },
+  "observability": { "enabled": true }
+  // Secrets (wrangler secret put): TARGET_URL (deployed pa-worker URL), TARGET_TOKEN (its AUTH_TOKEN)
+}
