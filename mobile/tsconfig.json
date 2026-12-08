@@ -6,6 +6,9 @@
       "@pa/shared": [
         "../packages/shared/src/index.ts"
       ]
-    }
+    },
+    "types": [
+      "jest"
+    ]
   }
 }
