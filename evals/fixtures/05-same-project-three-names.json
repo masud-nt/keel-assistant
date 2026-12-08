@@ -1,0 +1,12 @@
+{ "name": "05-same-project-three-names", "tz": "Asia/Dhaka", "now": "2026-12-08T04:00:00Z",
+  "messages": [
+    "For Company B, we need to fix the onboarding emails this week.",
+    "Another thing for B: prepare the investor update.",
+    "B startup: hire a part-time designer."
+  ],
+  "expect": [
+    { "kind": "project", "title_any": ["B"] },
+    { "kind": "task", "title_any": ["onboarding"], "project": "B" },
+    { "kind": "task", "title_any": ["investor"], "project": "B" },
+    { "kind": "task", "title_any": ["designer"], "project": "B" }
+  ] }

@@ -103,14 +103,14 @@ export function createApp(deps: AppDeps) {
   app.post("/entries", async (c) => {
     const input = await body(c, EntryInput);
     const embedding = await deps.embed(c.env, entryEmbeddingText(input));
-    const entry = await deps.repo(c.env).createEntry(c.env.OWNER_ID, input, embedding);
+    const entry = await deps.repo(c.env).createEntry(dev(c).owner, input, embedding);
     return c.json(entry, 201);
   });
 
   app.patch("/entries/:id", async (c) => {
     const patch = await body(c, EntryPatch);
     const repo = deps.repo(c.env);
-    const owner = c.env.OWNER_ID;
+    const owner = dev(c).owner;
     const id = c.req.param("id");
     let embedding: number[] | undefined;
     if (patch.title !== undefined || patch.body !== undefined || patch.attrs !== undefined || patch.kind !== undefined) {
@@ -122,20 +122,20 @@ export function createApp(deps: AppDeps) {
   });
 
   app.delete("/entries/:id", async (c) => {
-    await deps.repo(c.env).softDelete(c.env.OWNER_ID, c.req.param("id"));
+    await deps.repo(c.env).softDelete(dev(c).owner, c.req.param("id"));
     return c.body(null, 204);
   });
 
   app.post("/links", async (c) => {
     const input = await body(c, LinkInput);
-    return c.json(await deps.repo(c.env).link(c.env.OWNER_ID, input), 201);
+    return c.json(await deps.repo(c.env).link(dev(c).owner, input), 201);
   });
 
   app.get("/sync", async (c) => {
     const q = SyncQuery.safeParse({ limit: c.req.query("limit") });
     if (!q.success) throw new BadRequest("invalid limit");
     const cursor = decodeCursor(c.req.query("cursor"));
-    const page = await deps.repo(c.env).changesSince(c.env.OWNER_ID, cursor, q.data.limit);
+    const page = await deps.repo(c.env).changesSince(dev(c).owner, cursor, q.data.limit);
     return c.json({ ...page, next: encodeCursor(page.next) });
   });
 
@@ -204,7 +204,7 @@ export function createApp(deps: AppDeps) {
   app.post("/recall", async (c) => {
     const b = await body(c, RecallBody);
     const vec = await deps.embed(c.env, b.query);
-    return c.json(await deps.repo(c.env).searchSimilar(c.env.OWNER_ID, vec, b.k, { kind: b.kind }));
+    return c.json(await deps.repo(c.env).searchSimilar(dev(c).owner, vec, b.k, { kind: b.kind }));
   });
 
   return app;

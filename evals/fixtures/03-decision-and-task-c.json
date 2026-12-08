@@ -1,0 +1,6 @@
+{ "name": "03-decision-and-task-c", "tz": "Asia/Dhaka", "now": "2026-12-08T04:00:00Z",
+  "messages": ["For the C store we decided to switch to the cheaper courier starting January. I need to email the current courier to cancel by next Monday."],
+  "expect": [
+    { "kind": "decision", "title_any": ["courier"] },
+    { "kind": "task", "title_any": ["email", "cancel"], "due_date": "2026-12-14" }
+  ] }

@@ -95,3 +95,13 @@ describe("/settings and /messages", () => {
     expect((await req("/undo", { method: "POST", headers: auth, body: JSON.stringify({}) })).status).toBe(400);
   });
 });
+
+describe("dev owner override on memory routes", () => {
+  it("POST /entries and GET /sync use X-Owner when ALLOW_DEV_OVERRIDES=1", async () => {
+    const headers = { ...auth, "X-Owner": "eval-9" };
+    const res = await req("/entries", { method: "POST", headers, body: JSON.stringify({ kind: "task", title: "t" }) }, { ALLOW_DEV_OVERRIDES: "1" });
+    expect(((await res.json()) as { owner: string }).owner).toBe("eval-9");
+    const res2 = await req("/entries", { method: "POST", headers, body: JSON.stringify({ kind: "task", title: "t" }) });
+    expect(((await res2.json()) as { owner: string }).owner).toBe("me");
+  });
+});

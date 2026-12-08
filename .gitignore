@@ -6,3 +6,4 @@ dist/
 coverage/
 .wrangler-home/
 .secrets/
+evals/results/

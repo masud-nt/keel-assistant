@@ -1,0 +1,3 @@
+{ "name": "06-tomorrow-near-midnight", "tz": "Asia/Dhaka", "now": "2026-12-08T17:30:00Z",
+  "messages": ["Tomorrow at 10am I have a meeting with the CEO of A about the Q1 roadmap."],
+  "expect": [{ "kind": "event|task", "title_any": ["ceo", "roadmap"], "date_any": "2026-12-09" }] }

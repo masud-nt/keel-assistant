@@ -1,0 +1,8 @@
+{ "name": "02-brain-dump-b", "tz": "Asia/Dhaka", "now": "2026-12-08T04:00:00Z",
+  "messages": ["Just had a call with my co-founder at Startup B. We decided I own the backend and the payment flow, both due before the beta on the 20th. She'll handle marketing. Also I need to set up the staging server tomorrow."],
+  "expect": [
+    { "kind": "project", "title_any": ["B"] },
+    { "kind": "task", "title_any": ["backend"], "project": "B", "due_date": "2026-12-20" },
+    { "kind": "task", "title_any": ["payment"], "project": "B", "due_date": "2026-12-20" },
+    { "kind": "task", "title_any": ["staging"], "project": "B", "date_any": "2026-12-09" }
+  ] }
