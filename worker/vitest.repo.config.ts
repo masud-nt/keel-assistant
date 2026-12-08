@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 // (docker run -p 8000:8000 surrealdb/surrealdb:v4 start --user root --pass root memory)
 export default defineConfig({
   test: {
-    include: ["test/repo/**/*.test.ts"],
+    include: ["test/repo/**/*.test.ts", "test/ai/**/*.test.ts"],
     environment: "node",
     testTimeout: 20000,
     hookTimeout: 20000,

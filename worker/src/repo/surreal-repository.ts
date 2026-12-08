@@ -184,8 +184,25 @@ export class SurrealRepository implements MemoryRepository {
     };
   }
 
-  async searchSimilar(): Promise<Array<{ entry: Entry; score: number }>> {
-    throw new Error("searchSimilar: implemented in Task 4");
+  async searchSimilar(
+    owner: string,
+    vector: number[],
+    k: number,
+    filter: { kind?: string } = {},
+  ): Promise<Array<{ entry: Entry; score: number }>> {
+    const kk = Math.max(1, Math.min(100, Math.floor(k)));
+    // Over-fetch candidates from the HNSW index, then apply owner/kind/deleted filters.
+    const candidates = kk * 10;
+    const where = ["owner = $owner", "deleted_at = NONE"];
+    const vars: Row = { owner, vec: vector };
+    if (filter.kind) (where.push("kind = $kind"), (vars.kind = filter.kind));
+    const rows = await this.q(
+      `SELECT ${ENTRY_FIELDS}, vector::distance::knn() AS dist OMIT embedding FROM entry
+       WHERE embedding <|${candidates},100|> $vec AND ${where.join(" AND ")}
+       ORDER BY dist LIMIT ${kk}`,
+      vars,
+    );
+    return rows.map((r) => ({ entry: toEntry(r), score: 1 - Number(r.dist) }));
   }
 }
 
