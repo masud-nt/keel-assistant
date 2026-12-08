@@ -15,3 +15,9 @@ A second memory you talk to: capture tasks, ideas and decisions by chat or voice
 pnpm install
 pnpm test
 ```
+
+### Repository tests (need a local SurrealDB 4)
+```
+docker run -d --name pa-surreal -p 8000:8000 surrealdb/surrealdb:v4 start --user root --pass root memory
+pnpm --filter worker test:repo
+```

@@ -1,0 +1,50 @@
+-- Personal Assistant memory schema (SurrealDB 4). Idempotent: every DEFINE uses OVERWRITE.
+
+DEFINE TABLE OVERWRITE entry SCHEMAFULL;
+DEFINE FIELD OVERWRITE owner          ON entry TYPE string;
+DEFINE FIELD OVERWRITE kind           ON entry TYPE string ASSERT string::len($value) > 0;
+DEFINE FIELD OVERWRITE title          ON entry TYPE string ASSERT string::len($value) > 0;
+DEFINE FIELD OVERWRITE body           ON entry TYPE string DEFAULT "";
+DEFINE FIELD OVERWRITE attrs          ON entry TYPE object FLEXIBLE DEFAULT {};
+DEFINE FIELD OVERWRITE status         ON entry TYPE option<"open" | "done" | "dropped" | "waiting">;
+DEFINE FIELD OVERWRITE priority       ON entry TYPE option<"urgent" | "high" | "normal" | "low">;
+DEFINE FIELD OVERWRITE due_at         ON entry TYPE option<datetime>;
+DEFINE FIELD OVERWRITE remind_at      ON entry TYPE option<datetime>;
+DEFINE FIELD OVERWRITE scheduled_for  ON entry TYPE option<string> ASSERT $value = NONE OR $value = /^\d{4}-\d{2}-\d{2}$/;
+DEFINE FIELD OVERWRITE source_message ON entry TYPE option<string>;
+DEFINE FIELD OVERWRITE embedding      ON entry TYPE option<array<float>>;
+DEFINE FIELD OVERWRITE created_at     ON entry TYPE datetime VALUE $before OR time::now() READONLY;
+DEFINE FIELD OVERWRITE updated_at     ON entry TYPE datetime VALUE time::now();
+DEFINE FIELD OVERWRITE deleted_at     ON entry TYPE option<datetime>;
+
+DEFINE INDEX OVERWRITE entry_owner_updated ON entry FIELDS owner, updated_at;
+DEFINE INDEX OVERWRITE entry_owner_kind    ON entry FIELDS owner, kind;
+DEFINE INDEX OVERWRITE entry_embedding     ON entry FIELDS embedding HNSW DIMENSION 768 DIST COSINE;
+DEFINE ANALYZER OVERWRITE entry_text TOKENIZERS blank, class FILTERS lowercase, ascii, snowball(english);
+DEFINE INDEX OVERWRITE entry_title_ft ON entry FIELDS title FULLTEXT ANALYZER entry_text BM25;
+DEFINE INDEX OVERWRITE entry_body_ft  ON entry FIELDS body  FULLTEXT ANALYZER entry_text BM25;
+
+DEFINE TABLE OVERWRITE link TYPE RELATION FROM entry TO entry SCHEMAFULL;
+DEFINE FIELD OVERWRITE owner      ON link TYPE string;
+DEFINE FIELD OVERWRITE relation   ON link TYPE string ASSERT string::len($value) > 0;
+DEFINE FIELD OVERWRITE created_at ON link TYPE datetime VALUE $before OR time::now() READONLY;
+DEFINE FIELD OVERWRITE updated_at ON link TYPE datetime VALUE time::now();
+DEFINE FIELD OVERWRITE deleted_at ON link TYPE option<datetime>;
+DEFINE INDEX OVERWRITE link_owner_updated ON link FIELDS owner, updated_at;
+
+DEFINE TABLE OVERWRITE revision SCHEMAFULL;
+DEFINE FIELD OVERWRITE owner         ON revision TYPE string;
+DEFINE FIELD OVERWRITE entry         ON revision TYPE record<entry>;
+DEFINE FIELD OVERWRITE before        ON revision TYPE option<object> FLEXIBLE;
+DEFINE FIELD OVERWRITE after         ON revision TYPE option<object> FLEXIBLE;
+DEFINE FIELD OVERWRITE cause_message ON revision TYPE option<string>;
+DEFINE FIELD OVERWRITE at            ON revision TYPE datetime VALUE time::now() READONLY;
+DEFINE INDEX OVERWRITE revision_entry ON revision FIELDS owner, entry;
+
+DEFINE TABLE OVERWRITE kind SCHEMAFULL;
+DEFINE FIELD OVERWRITE owner           ON kind TYPE string;
+DEFINE FIELD OVERWRITE name            ON kind TYPE string;
+DEFINE FIELD OVERWRITE description     ON kind TYPE string;
+DEFINE FIELD OVERWRITE suggested_attrs ON kind TYPE array<string> DEFAULT [];
+DEFINE FIELD OVERWRITE default_view    ON kind TYPE option<string>;
+DEFINE INDEX OVERWRITE kind_owner_name ON kind FIELDS owner, name UNIQUE;

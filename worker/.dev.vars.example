@@ -1,0 +1,7 @@
+AUTH_TOKEN=change-me-long-random-string
+OWNER_ID=me
+SURREAL_URL=https://your-instance.surreal.cloud
+SURREAL_NS=pa
+SURREAL_DB=main
+SURREAL_USER=change-me
+SURREAL_PASS=change-me
