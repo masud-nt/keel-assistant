@@ -45,3 +45,13 @@ describe("TodayView", () => {
     expect(onOpen).toHaveBeenCalledWith("t1");
   });
 });
+
+describe("TodayView refresh", () => {
+  it("reloads when reloadSignal changes (tab focus)", async () => {
+    const api = fakeApi();
+    const { rerender } = await render(<TodayView api={api as never} onOpen={jest.fn()} reloadSignal={1} />);
+    await waitFor(() => expect(api.today).toHaveBeenCalledTimes(1));
+    await rerender(<TodayView api={api as never} onOpen={jest.fn()} reloadSignal={2} />);
+    await waitFor(() => expect(api.today).toHaveBeenCalledTimes(2));
+  });
+});

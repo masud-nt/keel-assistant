@@ -6,14 +6,19 @@ import { ItemRow } from "../components/ItemRow";
 import { friendlyError } from "../chat/errors";
 import { colors, ui } from "../ui/theme";
 
-type Props = { api: Pick<Api, "today" | "patchEntry"> | null; onOpen(id: string): void };
+type Props = {
+  api: Pick<Api, "today" | "patchEntry"> | null;
+  onOpen(id: string): void;
+  /** Change this (e.g. on tab focus) to reload. */
+  reloadSignal?: number;
+};
 const SECTIONS: Array<[keyof Omit<Today, "date">, string]> = [
   ["overdue", "Overdue"],
   ["today", "Today"],
   ["urgent", "Urgent"],
 ];
 
-export function TodayView({ api, onOpen }: Props) {
+export function TodayView({ api, onOpen, reloadSignal }: Props) {
   const [data, setData] = useState<Today | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +38,7 @@ export function TodayView({ api, onOpen }: Props) {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, reloadSignal]);
 
   async function complete(section: keyof Omit<Today, "date">, item: Entry) {
     if (!api || !data) return;

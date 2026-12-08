@@ -14,7 +14,7 @@ export function MicButton({ mode, onTap, onHoldStart, onHoldEnd }: Props) {
       onPress={onTap}
       onLongPress={onHoldStart}
       delayLongPress={350}
-      onPressOut={() => mode === "recording" && onHoldEnd()}
+      onPressOut={onHoldEnd}
       style={[s.btn, active && s.active, mode === "recording" && s.recording]}
     >
       <Text style={s.label}>{label}</Text>

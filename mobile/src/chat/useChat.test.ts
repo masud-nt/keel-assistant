@@ -83,3 +83,21 @@ describe("useChat", () => {
     expect(result.current.error).toBe("Check your token in Settings");
   });
 });
+
+describe("useChat send result", () => {
+  it("send resolves to 'ok' | 'queued' | 'failed' so callers know whether to clear the composer", async () => {
+    const ok = fakeApi();
+    const r1 = await renderHook(() => useChat(ok as never));
+    let out: unknown;
+    await act(async () => {
+      out = await r1.result.current.send("a");
+    });
+    expect(out).toBe("ok");
+    const failing = fakeApi({ chat: jest.fn(async () => Promise.reject(new ApiError(500, "internal_error"))) });
+    const r2 = await renderHook(() => useChat(failing as never));
+    await act(async () => {
+      out = await r2.result.current.send("b");
+    });
+    expect(out).toBe("failed");
+  });
+});

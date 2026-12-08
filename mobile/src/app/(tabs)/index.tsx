@@ -26,19 +26,20 @@ export default function ChatScreen() {
     for (const p of list) await att.add(p);
   }
 
-  async function send(t: string) {
+  async function send(t: string): Promise<"ok" | "queued" | "failed"> {
     let attachments;
     if (att.items.length) {
       try {
         attachments = await att.uploadAll();
       } catch {
         att.setError("Couldn't upload photos");
-        setText(t);
-        return;
+        return "failed";
       }
-      att.clear();
     }
-    await chat.send(t, attachments);
+    const result = await chat.send(t, attachments);
+    // Keep the photos (and, in ChatView, the text) when sending failed so nothing has to be redone.
+    if (result !== "failed") att.clear();
+    return result;
   }
 
   const status =

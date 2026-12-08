@@ -12,7 +12,8 @@ type Props = {
   items: ChatItem[];
   sending: boolean;
   error: string | null;
-  onSend(text: string): Promise<void> | void;
+  /** Resolve "failed" to keep the composer text (so nothing typed is lost). */
+  onSend(text: string): Promise<"ok" | "queued" | "failed" | void> | void;
   onUndo(id: string): void;
   composerLeft?: (setText: (t: string) => void) => ReactNode;
   composerTop?: ReactNode;
@@ -57,9 +58,8 @@ export function ChatView({ items, sending, error, onSend, onUndo, composerLeft, 
         sending={sending}
         canSend={text.trim().length > 0 || !!hasAttachments}
         onSend={async () => {
-          const t = text;
-          setText("");
-          await onSend(t.trim());
+          const result = await onSend(text.trim());
+          if (result !== "failed") setText("");
         }}
         left={composerLeft?.(setText)}
         top={composerTop}

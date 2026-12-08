@@ -31,7 +31,7 @@ export async function buildToday(
   for (const e of all) {
     const due = e.due_at ? Date.parse(e.due_at) : NaN;
     if (e.scheduled_for === local.date || (due >= start && due < end)) today.push(e);
-    else if (due < start) overdue.push(e);
+    else if (due < start || (e.scheduled_for !== undefined && e.scheduled_for < local.date)) overdue.push(e);
     else if (e.priority === "urgent") urgent.push(e);
   }
   return { date: local.date, overdue: overdue.sort(byDueThenUpdated), today: today.sort(byDueThenUpdated), urgent: urgent.sort(byDueThenUpdated) };

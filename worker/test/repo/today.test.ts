@@ -60,3 +60,12 @@ describe("buildEntryDetail", () => {
     expect(await buildEntryDetail(repo, "a", b.id)).toBeNull();
   });
 });
+
+describe("buildToday carry-over", () => {
+  it("an open item scheduled for a past day (no due date) shows as overdue", async () => {
+    await repo.createEntry("a", { kind: "task", title: "planned yesterday", scheduled_for: "2026-12-07" });
+    await repo.createEntry("a", { kind: "task", title: "planned yesterday, done", scheduled_for: "2026-12-07", status: "done" });
+    const t = await buildToday(repo, "a", TZ, NOW);
+    expect(titles(t.overdue)).toEqual(["planned yesterday"]);
+  });
+});

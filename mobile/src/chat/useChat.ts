@@ -49,8 +49,8 @@ export function useChat(api: Pick<Api, "messages" | "chat" | "undo"> | null) {
   }, [api]);
 
   const send = useCallback(
-    async (text: string, attachments?: Attachment[]) => {
-      if (!api) return;
+    async (text: string, attachments?: Attachment[]): Promise<"ok" | "queued" | "failed"> => {
+      if (!api) return "failed";
       const uid = localId();
       setError(null);
       setSending(true);
@@ -59,7 +59,7 @@ export function useChat(api: Pick<Api, "messages" | "chat" | "undo"> | null) {
         const r = await api.chat(text, attachments);
         if ("queued" in r) {
           patch(uid, { status: "queued" });
-          return;
+          return "queued";
         }
         patch(uid, { status: undefined });
         const hasReceipt = !!r.receipt?.summary;
@@ -67,9 +67,11 @@ export function useChat(api: Pick<Api, "messages" | "chat" | "undo"> | null) {
           ...xs,
           { id: localId(), role: "assistant", content: r.reply, receipt: r.receipt, undoId: hasReceipt ? r.message_id : undefined, undo: hasReceipt ? "idle" : undefined },
         ]);
+        return "ok";
       } catch (e) {
         patch(uid, { status: "failed" });
         setError(friendlyError(e));
+        return "failed";
       } finally {
         setSending(false);
       }

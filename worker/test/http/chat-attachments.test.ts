@@ -68,3 +68,27 @@ describe("/chat attachments", () => {
     expect((await chat({ text: "   " })).status).toBe(400);
   });
 });
+
+describe("/chat attachment creation failure", () => {
+  it("soft-deletes images already created when creating a later one fails", async () => {
+    await put("me/2026/12/c1.jpg");
+    await put("me/2026/12/c2.jpg");
+    let n = 0;
+    const flaky = createApp({
+      repo: () => repo,
+      embed: async () => {
+        if (++n === 2) throw new Error("AI hiccup");
+        return [0.1];
+      },
+      assistant: async () => ({ reply: "", receipt: { changes: [], summary: "" }, partial: false, steps: 1 }),
+    });
+    const res = await flaky.request(
+      "/chat",
+      { method: "POST", headers: auth, body: JSON.stringify({ text: "two photos", attachments: [{ key: "me/2026/12/c1.jpg", mime: "image/jpeg" }, { key: "me/2026/12/c2.jpg", mime: "image/jpeg" }] }) },
+      env(),
+    );
+    expect(res.status).toBe(500);
+    const live = [...repo.entries.values()].filter((e) => e.kind === "image" && !e.deleted_at);
+    expect(live).toEqual([]);
+  });
+});

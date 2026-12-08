@@ -115,3 +115,38 @@ describe("useVoice", () => {
     expect(result.current.error).toBe("Didn't catch that");
   });
 });
+
+describe("useVoice review fixes", () => {
+  it("release before recording actually started → recording is discarded, never left running", async () => {
+    let resolveStart!: () => void;
+    const rec = fakeRecorder(5000);
+    rec.start = jest.fn(() => new Promise<void>((r) => (resolveStart = r)));
+    const api = { transcribe: jest.fn() };
+    const { result } = await renderHook(() => useVoice({ api: api as never, onText: jest.fn(), speech: fakeSpeech(), recorder: rec }));
+    let started!: Promise<void>;
+    await act(async () => {
+      started = result.current.holdStart();
+    });
+    await act(async () => {
+      await result.current.holdEnd(); // finger lifted while start() is still pending
+    });
+    await act(async () => {
+      resolveStart();
+      await started;
+    });
+    expect(rec.stop).toHaveBeenCalled();
+    expect(rec.discard).toHaveBeenCalled();
+    expect(api.transcribe).not.toHaveBeenCalled();
+    expect(result.current.mode).toBe("idle");
+  });
+
+  it("holdEnd without a hold is a no-op (a plain tap release)", async () => {
+    const rec = fakeRecorder(5000);
+    const { result } = await renderHook(() => useVoice({ api: { transcribe: jest.fn() } as never, onText: jest.fn(), speech: fakeSpeech(), recorder: rec }));
+    await act(async () => {
+      await result.current.holdEnd();
+    });
+    expect(rec.stop).not.toHaveBeenCalled();
+    expect(result.current.error).toBeNull();
+  });
+});

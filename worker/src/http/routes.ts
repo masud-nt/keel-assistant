@@ -200,11 +200,17 @@ export function createApp(deps: AppDeps) {
     const imgTitle = text ? text.slice(0, 60) : "Photo";
     const preChanges: Change[] = [];
     const images: Array<{ id: string; title: string }> = [];
-    for (const a of attachments) {
-      const input = { kind: "image", title: imgTitle, attrs: { file: a }, source_message: userMsg.id };
-      const e = await repo.createEntry(d.owner, input, await deps.embed(c.env, entryEmbeddingText(input)), { causeMessage: userMsg.id });
-      images.push({ id: e.id, title: e.title });
-      preChanges.push({ op: "created", entry_id: e.id, kind: "image", title: e.title });
+    try {
+      for (const a of attachments) {
+        const input = { kind: "image", title: imgTitle, attrs: { file: a }, source_message: userMsg.id };
+        const e = await repo.createEntry(d.owner, input, await deps.embed(c.env, entryEmbeddingText(input)), { causeMessage: userMsg.id });
+        images.push({ id: e.id, title: e.title });
+        preChanges.push({ op: "created", entry_id: e.id, kind: "image", title: e.title });
+      }
+    } catch (e) {
+      // Don't leave half the photos behind: a resend would create them again.
+      for (const img of images) await repo.softDelete(d.owner, img.id, { causeMessage: userMsg.id }).catch(() => {});
+      throw e;
     }
     let result: RunResult;
     try {

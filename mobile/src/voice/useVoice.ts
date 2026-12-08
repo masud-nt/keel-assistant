@@ -26,6 +26,8 @@ export function useVoice(o: { api: Pick<Api, "transcribe"> | null; onText(text: 
   const [mode, setMode] = useState<VoiceMode>("idle");
   const [error, setError] = useState<string | null>(null);
   const modeRef = useRef<VoiceMode>("idle");
+  /** True while the user's finger is down on a hold. Release can happen before recording has started. */
+  const holdingRef = useRef(false);
   const onTextRef = useRef(o.onText);
   onTextRef.current = o.onText;
   const set = (m: VoiceMode) => {
@@ -60,18 +62,36 @@ export function useVoice(o: { api: Pick<Api, "transcribe"> | null; onText(text: 
   const holdStart = useCallback(async () => {
     setError(null);
     if (modeRef.current !== "idle") return;
+    holdingRef.current = true;
     if (!(await o.recorder.request())) {
+      holdingRef.current = false;
       setError("Microphone permission needed");
       return;
     }
-    await o.recorder.start();
+    try {
+      await o.recorder.start();
+    } catch {
+      holdingRef.current = false;
+      setError("Couldn't start recording");
+      return;
+    }
     set("recording");
+    // Released while we were still starting (e.g. during the permission prompt): stop and discard now.
+    if (!holdingRef.current) await finishRecording(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o.recorder]);
 
   const holdEnd = useCallback(async () => {
-    if (modeRef.current !== "recording") return;
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    if (modeRef.current !== "recording") return; // still starting — holdStart finishes it
+    await finishRecording();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [o.api, o.recorder]);
+
+  async function finishRecording(discardOnly = false) {
     const { uri, durationMs } = await o.recorder.stop();
-    if (!uri || durationMs < MIN_RECORD_MS) {
+    if (!uri || discardOnly || durationMs < MIN_RECORD_MS) {
       if (uri) await o.recorder.discard(uri);
       setError("Hold longer to record");
       set("idle");
@@ -88,7 +108,7 @@ export function useVoice(o: { api: Pick<Api, "transcribe"> | null; onText(text: 
       await o.recorder.discard(uri);
       set("idle");
     }
-  }, [o.api, o.recorder]);
+  }
 
   return { mode, error, tap, holdStart, holdEnd };
 }
