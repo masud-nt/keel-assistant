@@ -7,3 +7,10 @@ coverage/
 .wrangler-home/
 .secrets/
 evals/results/
+
+# mobile
+mobile/node_modules/
+mobile/android/
+mobile/ios/
+mobile/.expo/
+mobile/dist/
