@@ -3,6 +3,7 @@
 A second memory you talk to: capture tasks, ideas and decisions by chat or voice; an AI files them, reminds you, and reviews your day.
 
 - Design: [docs/superpowers/specs/2026-12-08-personal-assistant-design.md](docs/superpowers/specs/2026-12-08-personal-assistant-design.md)
+- New machine setup: [docs/setup-new-machine.md](docs/setup-new-machine.md)
 - Stack: Expo (Android) · Cloudflare Workers · SurrealDB Earth · Workers AI · R2
 
 ## Layout
