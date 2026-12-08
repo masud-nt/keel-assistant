@@ -37,7 +37,7 @@ Note: the Worker opens a new SurrealDB HTTP connection (with sign-in) per reques
 ## Readings
 | Day | Date | Active hours (cumulative) | Δ hours | Notes |
 |---|---|---|---|---|
-| 0 | | | – | start |
+| 0 | 2026-12-08 15:10 (Dhaka) | 0 (nothing metered yet) | – | start. Smoke test passed on Earth: create → recall (score 0.87) → patch → delete. First simulated session 16:12. |
 
 ## Latency
 | Metric | Value |
