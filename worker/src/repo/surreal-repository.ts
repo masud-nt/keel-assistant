@@ -286,6 +286,14 @@ export class SurrealRepository implements MemoryRepository {
     return { created: true };
   }
 
+  async revisionsOf(owner: string, entryId: string): Promise<Array<{ cause_message?: string; at: string }>> {
+    const rows = await this.q(
+      `SELECT cause_message, at, <string>at AS ats FROM revision WHERE owner = $owner AND entry = $e ORDER BY at`,
+      { owner, e: eid(entryId) },
+    );
+    return rows.map((r) => ({ cause_message: r.cause_message ?? undefined, at: r.ats }));
+  }
+
   async changesByMessage(owner: string, messageId: string): Promise<MessageChanges> {
     const db = await this.db();
     const [revs, links, kinds] = await db

@@ -1,20 +1,53 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { EntryInput, EntryPatch, LinkInput, type SyncCursor } from "@pa/shared";
+import { EntryInput, EntryPatch, LinkInput, type Message, type SyncCursor } from "@pa/shared";
 import type { Env } from "../env";
 import { NotFoundError, type MemoryRepository } from "../repo/memory-repository";
 import { entryEmbeddingText } from "../ai/embed";
 import { bearerAuth } from "./auth";
+import { ModelUnavailableError, type RunResult } from "../assistant/run";
+import { undoMessage, ChangedSinceError } from "../assistant/undo";
+
+export type AssistantCall = {
+  owner: string;
+  messageId: string;
+  history: Message[];
+  userText: string;
+  tz: string;
+  now: Date;
+  modelOverride?: string;
+};
 
 export type AppDeps = {
   repo: (env: Env) => MemoryRepository;
   embed: (env: Env, text: string) => Promise<number[]>;
+  assistant: (env: Env, args: AssistantCall) => Promise<RunResult>;
 };
 
 class BadRequest extends Error {}
 
 const RecallBody = z.object({ query: z.string().min(1), k: z.number().int().min(1).max(20).default(8), kind: z.string().optional() });
 const SyncQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(200) });
+const ChatBody = z.object({ text: z.string().trim().min(1).max(8000) });
+const UndoBody = z.object({ message_id: z.string().min(1) });
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const SettingsBody = z.object({
+  tz: z
+    .string()
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat("en-US", { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, "unknown timezone")
+    .optional(),
+  brief_time: HHMM.optional(),
+  review_time: HHMM.optional(),
+});
+const MessagesQuery = z.object({ limit: z.coerce.number().int().min(1).max(50).default(30) });
+
 const CursorSchema = z.object({
   ts: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/),
   id: z.string().min(1),
@@ -57,6 +90,7 @@ export function createApp(deps: AppDeps) {
   app.onError((err, c) => {
     if (err instanceof BadRequest) return c.json({ error: err.message }, 400);
     if (err instanceof NotFoundError) return c.json({ error: "not_found" }, 404);
+    if (err instanceof ChangedSinceError) return c.json({ error: "changed_since" }, 409);
     console.error("unhandled", err);
     return c.json({ error: "internal_error" }, 500);
   });
@@ -103,6 +137,68 @@ export function createApp(deps: AppDeps) {
     const cursor = decodeCursor(c.req.query("cursor"));
     const page = await deps.repo(c.env).changesSince(c.env.OWNER_ID, cursor, q.data.limit);
     return c.json({ ...page, next: encodeCursor(page.next) });
+  });
+
+  /** Dev-only overrides (eval harness): X-Owner, X-Model, X-Now. Ignored unless ALLOW_DEV_OVERRIDES=1. */
+  const dev = (c: Context<{ Bindings: Env }>) => {
+    const on = c.env.ALLOW_DEV_OVERRIDES === "1";
+    const nowHdr = on ? c.req.header("X-Now") : undefined;
+    const now = nowHdr && !Number.isNaN(Date.parse(nowHdr)) ? new Date(nowHdr) : new Date();
+    return {
+      owner: (on && c.req.header("X-Owner")) || c.env.OWNER_ID,
+      model: (on && c.req.header("X-Model")) || undefined,
+      now,
+    };
+  };
+
+  app.post("/chat", async (c) => {
+    const { text } = await body(c, ChatBody);
+    const d = dev(c);
+    const repo = deps.repo(c.env);
+    const [history, settings] = await Promise.all([repo.recentMessages(d.owner, 10), repo.getSettings(d.owner)]);
+    const userMsg = await repo.addMessage(d.owner, { role: "user", content: text, processed: false });
+    let result: RunResult;
+    try {
+      result = await deps.assistant(c.env, {
+        owner: d.owner,
+        messageId: userMsg.id,
+        history,
+        userText: text,
+        tz: settings.tz,
+        now: d.now,
+        modelOverride: d.model,
+      });
+    } catch (e) {
+      if (e instanceof ModelUnavailableError) {
+        console.warn("assistant unavailable", e.message);
+        return c.json({ message_id: userMsg.id, queued: true }, 202);
+      }
+      throw e;
+    }
+    const reply = await repo.addMessage(d.owner, { role: "assistant", content: result.reply, model: d.model });
+    await repo.finishMessage(d.owner, reply.id, { receipt: result.receipt });
+    await repo.finishMessage(d.owner, userMsg.id, { processed: true, partial: result.partial || undefined });
+    return c.json({ message_id: userMsg.id, reply: result.reply, receipt: result.receipt, partial: result.partial });
+  });
+
+  app.post("/undo", async (c) => {
+    const { message_id } = await body(c, UndoBody);
+    const d = dev(c);
+    const repo = deps.repo(c.env);
+    return c.json(await undoMessage(repo, (t) => deps.embed(c.env, t), d.owner, message_id));
+  });
+
+  app.get("/messages", async (c) => {
+    const q = MessagesQuery.safeParse({ limit: c.req.query("limit") });
+    if (!q.success) throw new BadRequest("invalid limit");
+    return c.json(await deps.repo(c.env).recentMessages(dev(c).owner, q.data.limit));
+  });
+
+  app.get("/settings", async (c) => c.json(await deps.repo(c.env).getSettings(dev(c).owner)));
+
+  app.put("/settings", async (c) => {
+    const patch = await body(c, SettingsBody);
+    return c.json(await deps.repo(c.env).putSettings(dev(c).owner, patch));
   });
 
   app.post("/recall", async (c) => {

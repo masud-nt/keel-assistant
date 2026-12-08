@@ -58,6 +58,8 @@ export interface MemoryRepository {
   listKinds(owner: string): Promise<KindDef[]>;
   registerKind(owner: string, k: KindDef, opts?: { causeMessage?: string }): Promise<{ created: boolean }>;
   changesByMessage(owner: string, messageId: string): Promise<MessageChanges>;
+  /** All revisions of one entry, oldest first. */
+  revisionsOf(owner: string, entryId: string): Promise<Array<{ cause_message?: string; at: string }>>;
 }
 
 export type MessageChanges = {
