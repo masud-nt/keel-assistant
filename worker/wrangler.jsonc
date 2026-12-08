@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pa-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI" },
+  "vars": { "OWNER_ID": "me", "SURREAL_NS": "pa", "SURREAL_DB": "main" },
+  "observability": { "enabled": true }
+  // Secrets (wrangler secret put): AUTH_TOKEN, SURREAL_URL, SURREAL_USER, SURREAL_PASS
+}
