@@ -9,7 +9,15 @@ import {
   type MemoryRepository,
 } from "./memory-repository";
 
-export type SurrealConn = { url: string; ns: string; db: string; user: string; pass: string };
+export type SurrealConn = {
+  url: string;
+  ns: string;
+  db: string;
+  user: string;
+  pass: string;
+  /** "database" signs in as a database-level user (production on Earth); "root" for local tests. Default "root". */
+  authLevel?: "root" | "database";
+};
 
 const DATE_FIELDS = ["due_at", "remind_at"] as const;
 // Projection used for every entry read: no embedding, full-precision timestamps as strings.
@@ -30,7 +38,10 @@ export class SurrealRepository implements MemoryRepository {
         .connect(this.conn.url, {
           namespace: this.conn.ns,
           database: this.conn.db,
-          authentication: { username: this.conn.user, password: this.conn.pass },
+          authentication:
+            this.conn.authLevel === "database"
+              ? { namespace: this.conn.ns, database: this.conn.db, username: this.conn.user, password: this.conn.pass }
+              : { username: this.conn.user, password: this.conn.pass },
         })
         .then(() => db);
       this.dbp.catch(() => (this.dbp = null));

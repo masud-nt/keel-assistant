@@ -7,4 +7,6 @@ export type Env = {
   SURREAL_DB: string;
   SURREAL_USER: string;
   SURREAL_PASS: string;
+  /** "database" (default) or "root" (local dev against a root-only server). */
+  SURREAL_AUTH_LEVEL?: string;
 };

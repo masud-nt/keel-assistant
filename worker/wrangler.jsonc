@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI" },
-  "vars": { "OWNER_ID": "me", "SURREAL_NS": "pa", "SURREAL_DB": "main" },
+  "vars": { "OWNER_ID": "me", "SURREAL_NS": "main", "SURREAL_DB": "main", "SURREAL_AUTH_LEVEL": "database" },
   "observability": { "enabled": true }
   // Secrets (wrangler secret put): AUTH_TOKEN, SURREAL_URL, SURREAL_USER, SURREAL_PASS
 }

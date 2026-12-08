@@ -1,7 +1,8 @@
+# Local dev against the docker SurrealDB (root user). Production values are Wrangler secrets.
 AUTH_TOKEN=change-me-long-random-string
-OWNER_ID=me
-SURREAL_URL=https://your-instance.surreal.cloud
+SURREAL_URL=http://127.0.0.1:8000
 SURREAL_NS=pa
 SURREAL_DB=main
-SURREAL_USER=change-me
-SURREAL_PASS=change-me
+SURREAL_USER=root
+SURREAL_PASS=root
+SURREAL_AUTH_LEVEL=root

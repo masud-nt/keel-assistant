@@ -12,6 +12,7 @@ const app = createApp({
       db: env.SURREAL_DB,
       user: env.SURREAL_USER,
       pass: env.SURREAL_PASS,
+      authLevel: env.SURREAL_AUTH_LEVEL === "root" ? "root" : "database",
     }),
   embed: (env: Env, text: string) => embedText(env.AI, text),
 });
