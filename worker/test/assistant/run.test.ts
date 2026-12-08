@@ -1,0 +1,112 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { MockLanguageModelV4 } from "ai/test";
+import { freshDb } from "../helpers/surreal";
+import { SurrealRepository } from "../../src/repo/surreal-repository";
+import { localNow, buildSystemPrompt } from "../../src/assistant/prompt";
+import { runAssistant, ModelUnavailableError } from "../../src/assistant/run";
+
+const usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 5, text: 5, reasoning: undefined },
+};
+const text = (t: string) => ({ content: [{ type: "text", text: t }], finishReason: { unified: "stop", raw: undefined }, usage, warnings: [] });
+const call = (toolName: string, input: unknown, id = "c1") => ({
+  content: [{ type: "tool-call", toolCallId: id, toolName, input: JSON.stringify(input) }],
+  finishReason: { unified: "tool-calls", raw: undefined },
+  usage,
+  warnings: [],
+});
+function scripted(steps: Array<object | Error>) {
+  let i = 0;
+  return new MockLanguageModelV4({
+    doGenerate: async () => {
+      const s = steps[Math.min(i++, steps.length - 1)];
+      if (s instanceof Error) throw s;
+      return s as never;
+    },
+  });
+}
+
+const embed = async (t: string) => {
+  const v = new Array(768).fill(0);
+  let h = 7;
+  for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  v[h % 768] = 1;
+  return v;
+};
+
+let repo: SurrealRepository;
+beforeEach(async () => {
+  repo = new SurrealRepository(await freshDb());
+});
+const base = () => ({ repo, embed, owner: "a", messageId: "m1", history: [], tz: "Asia/Dhaka", now: new Date("2026-12-08T17:30:00Z") });
+
+describe("prompt", () => {
+  it('localNow("Asia/Dhaka", 2026-12-08T17:30Z) → date 2026-12-08, time 23:30, iso ends +06:00', () => {
+    const n = localNow("Asia/Dhaka", new Date("2026-12-08T17:30:00Z"));
+    expect(n.date).toBe("2026-12-08");
+    expect(n.time).toBe("23:30");
+    expect(n.weekday).toBe("Tuesday");
+    expect(n.iso).toBe("2026-12-08T23:30:00+06:00");
+  });
+
+  it("buildSystemPrompt contains Tuesday 2026-12-08, Asia/Dhaka and project titles", () => {
+    const p = buildSystemPrompt({
+      now: localNow("Asia/Dhaka", new Date("2026-12-08T17:30:00Z")),
+      tz: "Asia/Dhaka",
+      kinds: [{ name: "supplier", description: "A vendor" }],
+      projects: [{ id: "p1", title: "Startup B" }],
+    });
+    expect(p).toContain("Tuesday 2026-12-08");
+    expect(p).toContain("Asia/Dhaka");
+    expect(p).toContain("Startup B");
+    expect(p).toContain("p1");
+    expect(p).toContain("supplier");
+  });
+});
+
+describe("runAssistant", () => {
+  it("model that calls remember then answers → reply text + receipt with 1 created", async () => {
+    const model = scripted([call("remember", { kind: "task", title: "Ship beta" }), text("Saved your task.")]);
+    const r = await runAssistant({ ...base(), model, userText: "remind me to ship beta" });
+    expect(r.reply).toBe("Saved your task.");
+    expect(r.receipt.changes.map((c) => c.op)).toEqual(["created"]);
+    expect(r.receipt.summary).toBe("Saved: 1 task");
+    expect(r.partial).toBe(false);
+    expect(r.steps).toBe(2);
+  });
+
+  it("model that returns text only → empty receipt, reply passthrough", async () => {
+    const r = await runAssistant({ ...base(), model: scripted([text("Hello!")]), userText: "hi" });
+    expect(r.reply).toBe("Hello!");
+    expect(r.receipt).toEqual({ changes: [], summary: "" });
+  });
+
+  it("invalid tool args → loop continues, no entry written", async () => {
+    const model = scripted([call("remember", { kind: "task" }), text("Sorry, what should I call it?")]);
+    const r = await runAssistant({ ...base(), model, userText: "add a task" });
+    expect(r.reply).toBe("Sorry, what should I call it?");
+    expect(r.receipt.changes).toEqual([]);
+    expect(await repo.listEntries("a", {})).toHaveLength(0);
+  });
+
+  it("writes on step 1 then throws on step 2 → partial true, receipt has the write", async () => {
+    const model = scripted([call("remember", { kind: "idea", title: "Loyalty" }), new Error("quota exceeded")]);
+    const r = await runAssistant({ ...base(), model, userText: "idea: loyalty" });
+    expect(r.partial).toBe(true);
+    expect(r.receipt.changes.map((c) => c.op)).toEqual(["created"]);
+    expect(r.reply).toBe("I saved part of that — please check the receipt.");
+  });
+
+  it("throws on step 1 → ModelUnavailableError", async () => {
+    await expect(runAssistant({ ...base(), model: scripted([new Error("quota exceeded")]), userText: "x" })).rejects.toBeInstanceOf(
+      ModelUnavailableError,
+    );
+  });
+
+  it("caps at 5 steps", async () => {
+    const steps = Array.from({ length: 8 }, (_, i) => call("recall", { query: `q${i}` }, `c${i}`));
+    const r = await runAssistant({ ...base(), model: scripted(steps), userText: "loop" });
+    expect(r.steps).toBe(5);
+  });
+});
