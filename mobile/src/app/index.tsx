@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
-import { Text } from "react-native";
+import { Text, View } from "react-native";
 import { useConfig } from "../config/ConfigContext";
 import { useChat } from "../chat/useChat";
 import { ChatView } from "../screens/ChatView";
 import { MicButton } from "../components/MicButton";
+import { AttachmentBar, PhotoButtons } from "../components/AttachmentBar";
 import { useVoice } from "../voice/useVoice";
 import { useExpoRecorder, useExpoSpeech } from "../voice/expoAdapters";
+import { useAttachments, MAX_ATTACHMENTS } from "../media/useAttachments";
+import { expoMediaDeps, pickFromCamera, pickFromLibrary } from "../media/expoMedia";
 import { colors } from "../ui/theme";
 
 export default function ChatScreen() {
@@ -13,39 +16,64 @@ export default function ChatScreen() {
   const chat = useChat(api);
   const [text, setText] = useState("");
   const base = useRef("");
-  const speech = useExpoSpeech();
-  const recorder = useExpoRecorder();
-  const voice = useVoice({
-    api,
-    speech,
-    recorder,
-    onText: (t) => setText(base.current ? `${base.current} ${t}` : t),
-  });
-  const statusLine =
-    voice.mode === "recording" ? "Recording… release to stop" : voice.mode === "transcribing" ? "Transcribing…" : voice.mode === "dictating" ? "Listening…" : voice.error;
+  const voice = useVoice({ api, speech: useExpoSpeech(), recorder: useExpoRecorder(), onText: (t) => setText(base.current ? `${base.current} ${t}` : t) });
+  const att = useAttachments(api, expoMediaDeps);
+
+  async function addPicked(list: Array<{ uri: string; width: number; height: number }> | null) {
+    if (list === null) return att.setError("Camera permission needed");
+    for (const p of list) await att.add(p);
+  }
+
+  async function send(t: string) {
+    let attachments;
+    if (att.items.length) {
+      try {
+        attachments = await att.uploadAll();
+      } catch {
+        att.setError("Couldn't upload photos");
+        setText(t);
+        return;
+      }
+      att.clear();
+    }
+    await chat.send(t, attachments);
+  }
+
+  const status =
+    voice.mode === "recording" ? "Recording… release to stop" : voice.mode === "transcribing" ? "Transcribing…" : voice.mode === "dictating" ? "Listening…" : att.busy ? "Uploading photos…" : voice.error ?? att.error;
+
   return (
     <ChatView
       items={chat.items}
-      sending={chat.sending}
+      sending={chat.sending || att.busy}
       error={chat.error}
-      onSend={(t) => chat.send(t)}
+      onSend={send}
       onUndo={chat.undo}
       text={text}
       setText={setText}
-      composerTop={statusLine ? <Text style={{ color: colors.muted, paddingBottom: 6 }}>{statusLine}</Text> : null}
+      hasAttachments={att.items.length > 0}
+      composerTop={
+        <View>
+          <AttachmentBar items={att.items} onRemove={att.remove} />
+          {status ? <Text style={{ color: colors.muted, paddingBottom: 6 }}>{status}</Text> : null}
+        </View>
+      }
       composerLeft={() => (
-        <MicButton
-          mode={voice.mode}
-          onTap={() => {
-            base.current = text.trim();
-            voice.tap();
-          }}
-          onHoldStart={() => {
-            base.current = text.trim();
-            voice.holdStart();
-          }}
-          onHoldEnd={voice.holdEnd}
-        />
+        <>
+          <PhotoButtons onCamera={async () => addPicked(await pickFromCamera())} onLibrary={async () => addPicked(await pickFromLibrary(MAX_ATTACHMENTS - att.items.length))} />
+          <MicButton
+            mode={voice.mode}
+            onTap={() => {
+              base.current = text.trim();
+              voice.tap();
+            }}
+            onHoldStart={() => {
+              base.current = text.trim();
+              voice.holdStart();
+            }}
+            onHoldEnd={voice.holdEnd}
+          />
+        </>
       )}
     />
   );
