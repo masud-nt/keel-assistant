@@ -147,3 +147,42 @@ describe("attachments in the loop", () => {
     expect(prompt).toContain("attached_to");
   });
 });
+
+describe("prompt formatting rule", () => {
+  it("asks for plain text replies (the app does not render Markdown)", () => {
+    const p = buildSystemPrompt({ now: localNow("UTC", new Date("2026-12-08T04:00:00Z")), tz: "UTC", kinds: [], projects: [] });
+    expect(p).toMatch(/plain text/i);
+    expect(p).toMatch(/no markdown/i);
+  });
+});
+
+describe("attachment fallback linking", () => {
+  it("links unlinked attached images to the first item the message created", async () => {
+    const img = await repo.createEntry("a", { kind: "image", title: "Photo" });
+    const model = scripted([call("remember", { kind: "idea", title: "Checkout sketch" }), text("Saved.")]);
+    const r = await runAssistant({
+      ...base(),
+      model,
+      userText: "sketch",
+      attachments: [{ id: img.id, title: "Photo" }],
+      preChanges: [{ op: "created", entry_id: img.id, kind: "image", title: "Photo" }],
+    });
+    const idea = (await repo.listEntries("a", { kind: "idea" }))[0];
+    expect(await repo.linksOf("a", img.id)).toEqual([expect.objectContaining({ from: img.id, to: idea.id, relation: "attached_to" })]);
+    expect(r.receipt.changes.some((c) => c.op === "linked" && c.entry_id === img.id)).toBe(true);
+  });
+
+  it("does not double-link when the model already linked the image", async () => {
+    const img = await repo.createEntry("a", { kind: "image", title: "Photo" });
+    const t = await repo.createEntry("a", { kind: "task", title: "Existing task" });
+    const model = scripted([call("link_items", { from_id: img.id, to_id: t.id, relation: "attached_to" }), text("Linked.")]);
+    await runAssistant({ ...base(), model, userText: "for that task", attachments: [{ id: img.id, title: "Photo" }] });
+    expect(await repo.linksOf("a", img.id)).toHaveLength(1);
+  });
+
+  it("leaves the image standalone when nothing was created", async () => {
+    const img = await repo.createEntry("a", { kind: "image", title: "Photo" });
+    await runAssistant({ ...base(), model: scripted([text("Nice photo.")]), userText: "", attachments: [{ id: img.id, title: "Photo" }] });
+    expect(await repo.linksOf("a", img.id)).toEqual([]);
+  });
+});

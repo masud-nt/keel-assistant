@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
-import { useConfig } from "../config/ConfigContext";
-import { TodayView } from "../screens/TodayView";
+import { useConfig } from "../../config/ConfigContext";
+import { TodayView } from "../../screens/TodayView";
 
 export default function TodayScreen() {
   const { api } = useConfig();

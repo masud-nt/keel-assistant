@@ -60,10 +60,28 @@ The user attached ${att.length} image(s) with ids ${att.map((x) => x.id).join(",
 
   try {
     const res = await generateText({ model: a.model, system, messages, tools, stopWhen: isStepCount(MAX_STEPS) });
+    await linkOrphanAttachments(a, changes);
     const reply = res.text.trim() || (changes.length ? "Done." : "");
     return { reply, receipt: receipt(), partial: false, steps: res.steps.length };
   } catch (e) {
     if (changes.length > (a.preChanges?.length ?? 0)) return { reply: PARTIAL_REPLY, receipt: receipt(), partial: true, steps: -1 };
     throw new ModelUnavailableError(e);
+  }
+}
+
+/**
+ * Weak models often forget to link attached photos. Any attachment the model did not link is attached to the first
+ * non-image item this message created; with nothing created it stays standalone.
+ */
+async function linkOrphanAttachments(a: RunArgs, changes: Change[]): Promise<void> {
+  const att = a.attachments ?? [];
+  if (!att.length) return;
+  const target = changes.find((c) => c.op === "created" && c.kind !== "image" && c.kind !== "project" && c.entry_id)?.entry_id;
+  if (!target) return;
+  for (const img of att) {
+    const links = await a.repo.linksOf(a.owner, img.id);
+    if (links.some((l) => l.relation === "attached_to")) continue;
+    const l = await a.repo.link(a.owner, { from: img.id, to: target, relation: "attached_to" }, { causeMessage: a.messageId });
+    changes.push({ op: "linked", link_id: l.id, entry_id: img.id, details: { to: target, relation: "attached_to" } });
   }
 }

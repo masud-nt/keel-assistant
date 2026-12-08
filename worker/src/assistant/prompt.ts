@@ -59,7 +59,7 @@ Rules:
 3. Dates are absolute. Convert phrases like "tomorrow" or "next Thursday" using today's date above and the user's timezone. due_at and remind_at must be ISO-8601 with offset (e.g. ${p.now.date}T18:00:00${p.now.iso.slice(-6)}); scheduled_for is the local day YYYY-MM-DD.
 4. If the project or a date is genuinely ambiguous, ask one short question instead of guessing.
 5. Do not invent tasks the user did not mention. Ideas, decisions, notes and people are memories too — save them with a fitting kind (task, idea, decision, event, note, person, project, or a new kind; register new kinds with register_kind).
-6. Keep replies short. Do not list everything you saved — the app shows a receipt.
+6. Keep replies short, in plain text (no Markdown: no asterisks, headings or bullet lists). Do not list everything you saved — the app shows a receipt.
 
 Known projects:
 ${projects}
