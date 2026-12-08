@@ -7,6 +7,7 @@ import { entryEmbeddingText } from "../ai/embed";
 import { bearerAuth } from "./auth";
 import { ModelUnavailableError, type RunResult } from "../assistant/run";
 import { undoMessage, ChangedSinceError } from "../assistant/undo";
+import { AUDIO_MIMES, MAX_AUDIO_BYTES, TranscribeError } from "../ai/transcribe";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, newMediaKey, ownsKey, thumbKeyFor } from "../media/keys";
 
 export type AssistantCall = {
@@ -27,6 +28,7 @@ export type AppDeps = {
   repo: (env: Env) => MemoryRepository;
   embed: (env: Env, text: string) => Promise<number[]>;
   assistant: (env: Env, args: AssistantCall) => Promise<RunResult>;
+  transcribe?: (env: Env, bytes: ArrayBuffer) => Promise<string>;
 };
 
 class BadRequest extends Error {}
@@ -256,6 +258,22 @@ export function createApp(deps: AppDeps) {
     }
     await c.env.MEDIA.put(key, body, { httpMetadata: { contentType: mime } });
     return c.json({ key, bytes: body.byteLength, mime }, 201);
+  });
+
+  app.post("/transcribe", async (c) => {
+    const mime = (c.req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!AUDIO_MIMES.has(mime)) return c.json({ error: "unsupported_media_type" }, 415);
+    if (Number(c.req.header("Content-Length") ?? "0") > MAX_AUDIO_BYTES) return c.json({ error: "too_large" }, 413);
+    const audio = await c.req.arrayBuffer();
+    if (audio.byteLength > MAX_AUDIO_BYTES) return c.json({ error: "too_large" }, 413);
+    if (audio.byteLength === 0) throw new BadRequest("empty body");
+    if (!deps.transcribe) throw new Error("transcribe not configured");
+    try {
+      return c.json({ text: await deps.transcribe(c.env, audio) });
+    } catch (e) {
+      if (e instanceof TranscribeError) return c.json({ error: "no_speech" }, 422);
+      throw e;
+    }
   });
 
   app.get("/files/*", async (c) => {

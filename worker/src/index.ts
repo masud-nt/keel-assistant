@@ -4,6 +4,7 @@ import { embedText } from "./ai/embed";
 import type { Env } from "./env";
 import { runAssistant } from "./assistant/run";
 import { getModel } from "./assistant/model";
+import { transcribeAudio } from "./ai/transcribe";
 
 // Repository is created per request from env (secrets are not available at module top level).
 const makeRepo = (env: Env) =>
@@ -19,6 +20,7 @@ const makeRepo = (env: Env) =>
 const app = createApp({
   repo: makeRepo,
   embed: (env: Env, text: string) => embedText(env.AI, text),
+  transcribe: (env: Env, bytes: ArrayBuffer) => transcribeAudio(env.AI, bytes),
   assistant: (env: Env, a) =>
     runAssistant({
       model: getModel(env, a.modelOverride),
