@@ -14,26 +14,25 @@ Workers AI cost: ~44 embeddings/day, far inside the free allowance.
 
 Note: the Worker opens a new SurrealDB HTTP connection (with sign-in) per request, so measured latency includes that round-trip. Active hours are what decide the gate; latency is secondary.
 
-## Procedure
-1. **(You)** Create a SurrealDB Earth **Free** instance. Note its URL and create a database user (namespace `pa`, database `main`).
-2. Apply the schema:
-   `SURREAL_URL=… SURREAL_NS=pa SURREAL_DB=main SURREAL_USER=… SURREAL_PASS=… pnpm --filter worker db:apply`
-3. Deploy the API:
-   - `cd worker`
-   - `npx wrangler secret put AUTH_TOKEN` (a long random string), then `SURREAL_URL`, `SURREAL_USER`, `SURREAL_PASS`
-   - `npx wrangler deploy`
-   - Check: `curl https://pa-worker.<you>.workers.dev/health` → `{"ok":true}`
-4. Deploy the simulator:
-   - `cd tools/gate-sim`
-   - Set `GATE_TZ` in `wrangler.jsonc` to your timezone
-   - `npx wrangler secret put TARGET_URL`, then `TARGET_TOKEN`
-   - `npx wrangler deploy`
-5. Check the logs (`npx wrangler tail pa-gate-sim`) at the next scheduled time. Every call should return 2xx.
-6. Record the Earth **active hours** reading below once a day, at about the same time.
-7. After 7 days:
-   - Compute the weekly total and the latency stats from the logs. Use `first_of_tick: true` lines for the cold-start latency.
-   - Write the verdict.
-   - Stop the simulator: `npx wrangler delete --name pa-gate-sim`.
+## Setup (done 2026-12-08)
+- **SurrealDB Earth Free instance:** `personal-assistant` (namespace `main`, database `main`).
+- **Cloudflare:** personal account only. Wrangler runs through `.wr.ps1 <dir> …`, which uses a project-local login in `.wrangler-home/` and never touches the global one.
+- **`pa-worker`:** deployed. Secrets `SURREAL_URL` and `SURREAL_USER` (`pa_worker`) are set.
+- **`pa-gate-sim`:** deployed with `--var GATE_TZ:Asia/Dhaka`. **Repeat that flag on every redeploy.** `TARGET_URL` is set.
+
+### Owner-only steps (secrets)
+1. **Create the DB user.** In SurrealDB Studio → personal-assistant → main/main → query tab, run:
+   `DEFINE USER pa_worker ON DATABASE PASSWORD "<a long password>" ROLES EDITOR;`
+2. **Store it as a Worker secret:** `.wr.ps1 worker secret put SURREAL_PASS`
+3. **Create the API token.** This saves it to `.secrets/auth-token.txt` (gitignored) and sets it on both Workers:
+   `$t=[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)); New-Item -ItemType Directory -Force .secrets | Out-Null; Set-Content .secretsauth-token.txt $t -NoNewline; $t | .wr.ps1 worker secret put AUTH_TOKEN; $t | .wr.ps1 tools/gate-sim secret put TARGET_TOKEN`
+4. **Apply the schema:**
+   `$env:SURREAL_URL="https://<instance>.surrealdb.earth"; $env:SURREAL_NS="main"; $env:SURREAL_DB="main"; $env:SURREAL_USER="pa_worker"; $env:SURREAL_PASS=Read-Host "DB password"; pnpm --filter worker db:apply`
+
+### Run and stop
+- **Logs:** `.wr.ps1 tools/gate-sim tail`. Every call should return 2xx.
+- **Readings:** record the Earth active-hours figure (Studio → instance overview → Usage) once a day.
+- **After 7 days:** write the verdict, then stop the simulator with `.wr.ps1 tools/gate-sim delete`.
 
 ## Readings
 | Day | Date | Active hours (cumulative) | Δ hours | Notes |
