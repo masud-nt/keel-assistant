@@ -1,6 +1,6 @@
 import type { Entry, EntryInput, EntryPatch, EntryStatus, KindDef, LinkInput, Message, Receipt, Settings, SyncCursor } from "@pa/shared";
 
-export type LinkRow = { id: string; from: string; to: string; relation: string };
+export type LinkRow = { id: string; from: string; to: string; relation: string; cause_message?: string };
 export type LinkChange = LinkRow & { updated_at: string; deleted_at?: string };
 
 export type ListFilter = {

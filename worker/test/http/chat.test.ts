@@ -105,3 +105,25 @@ describe("dev owner override on memory routes", () => {
     expect(((await res2.json()) as { owner: string }).owner).toBe("me");
   });
 });
+
+describe("/chat review fixes", () => {
+  it("user message is marked processed even if storing the assistant reply fails", async () => {
+    const orig = repo.addMessage.bind(repo);
+    repo.addMessage = async (o, m) => {
+      if (m.role === "assistant") throw new Error("db hiccup");
+      return orig(o, m);
+    };
+    const res = await req("/chat", { method: "POST", headers: auth, body: JSON.stringify({ text: "x" }) });
+    expect(res.status).toBe(500);
+    expect(repo.messages[0]).toMatchObject({ role: "user", processed: true });
+    expect(repo.messages[0].receipt?.summary).toBe("Saved: 1 task");
+  });
+
+  it("queued (unprocessed) user messages are not sent to the model as history", async () => {
+    behavior = "unavailable";
+    await req("/chat", { method: "POST", headers: auth, body: JSON.stringify({ text: "queued one" }) });
+    behavior = "ok";
+    await req("/chat", { method: "POST", headers: auth, body: JSON.stringify({ text: "next" }) });
+    expect(calls[1].history.map((m) => m.content)).toEqual([]);
+  });
+});

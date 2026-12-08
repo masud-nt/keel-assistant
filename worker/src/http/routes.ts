@@ -155,7 +155,9 @@ export function createApp(deps: AppDeps) {
     const { text } = await body(c, ChatBody);
     const d = dev(c);
     const repo = deps.repo(c.env);
-    const [history, settings] = await Promise.all([repo.recentMessages(d.owner, 10), repo.getSettings(d.owner)]);
+    const [recent, settings] = await Promise.all([repo.recentMessages(d.owner, 20), repo.getSettings(d.owner)]);
+    // Unprocessed (queued) user messages are not shown to the model, so they can't be acted on twice.
+    const history = recent.filter((m) => m.processed).slice(-10);
     const userMsg = await repo.addMessage(d.owner, { role: "user", content: text, processed: false });
     let result: RunResult;
     try {
@@ -175,9 +177,10 @@ export function createApp(deps: AppDeps) {
       }
       throw e;
     }
-    const reply = await repo.addMessage(d.owner, { role: "assistant", content: result.reply, model: d.model });
+    // Mark the user message processed (with its receipt) first, so a later failure can't cause a replay.
+    await repo.finishMessage(d.owner, userMsg.id, { processed: true, partial: result.partial || undefined, receipt: result.receipt });
+    const reply = await repo.addMessage(d.owner, { role: "assistant", content: result.reply, model: d.model ?? c.env.ASSISTANT_MODEL });
     await repo.finishMessage(d.owner, reply.id, { receipt: result.receipt });
-    await repo.finishMessage(d.owner, userMsg.id, { processed: true, partial: result.partial || undefined });
     return c.json({ message_id: userMsg.id, reply: result.reply, receipt: result.receipt, partial: result.partial });
   });
 

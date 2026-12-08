@@ -120,3 +120,19 @@ describe("other tools", () => {
     expect(ch.links).toHaveLength(1);
   });
 });
+
+describe("review fixes: project matching by words", () => {
+  it('"AI" does not match existing "Email campaign"', async () => {
+    await repo.createEntry("a", { kind: "project", title: "Email campaign" });
+    expect((await run("remember", { kind: "project", title: "AI" })).status).toBe("created");
+  });
+  it('"B" does not match "Job board"', async () => {
+    await repo.createEntry("a", { kind: "project", title: "Job board" });
+    expect((await run("remember", { kind: "project", title: "B" })).status).toBe("created");
+  });
+  it('"B startup" and "Startup B" match existing "B"', async () => {
+    const p = await repo.createEntry("a", { kind: "project", title: "B" });
+    expect(await run("remember", { kind: "project", title: "B startup" })).toMatchObject({ status: "exists", id: p.id });
+    expect(await run("remember", { kind: "project", title: "Startup B" })).toMatchObject({ status: "exists", id: p.id });
+  });
+});

@@ -174,11 +174,15 @@ export class SurrealRepository implements MemoryRepository {
 
   async linksOf(owner: string, entryId: string): Promise<LinkRow[]> {
     const rows = await this.q(
-      `SELECT id, in, out, relation FROM link
+      `SELECT id, in, out, relation, cause_message FROM link
        WHERE owner = $owner AND deleted_at = NONE AND (in = $e OR out = $e)`,
       { owner, e: eid(entryId) },
     );
-    return rows.map((r) => ({ id: key(r.id), from: key(r.in), to: key(r.out), relation: r.relation }));
+    return rows.map((r) => {
+      const l: LinkRow = { id: key(r.id), from: key(r.in), to: key(r.out), relation: r.relation };
+      if (r.cause_message != null) l.cause_message = r.cause_message;
+      return l;
+    });
   }
 
   async changesSince(owner: string, cursor: SyncCursor | null, limit: number): Promise<ChangesPage> {

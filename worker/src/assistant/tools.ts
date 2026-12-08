@@ -34,8 +34,22 @@ function checkDates(x: { due_at?: string | null; remind_at?: string | null; sche
   return null;
 }
 
-function norm(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const FILLER = new Set(["company", "startup", "project", "the", "inc", "ltd", "llc", "co", "store", "shop", "mr", "mrs", "ms"]);
+
+/** Significant lowercase words of a title (filler words like "company"/"startup" removed). */
+function words(s: string): Set<string> {
+  const all = s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const sig = all.filter((w) => !FILLER.has(w));
+  return new Set(sig.length ? sig : all);
+}
+
+/** Same entity if one title's significant words are a subset of the other's ("B" ~ "Company B" ~ "B startup"). */
+function sameName(a: string, b: string): boolean {
+  const wa = words(a);
+  const wb = words(b);
+  if (!wa.size || !wb.size) return false;
+  const [small, big] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  return [...small].every((w) => big.has(w));
 }
 
 async function projectTitleOf(ctx: ToolCtx, entryId: string): Promise<string | undefined> {
@@ -142,12 +156,8 @@ export function buildTools(ctx: ToolCtx) {
           const vec = await ctx.embed(entryEmbeddingText(input));
 
           if (RESOLVE_KINDS.has(a.kind)) {
-            const t = norm(a.title);
             const sameKind = await repo.listEntries(owner, { kind: a.kind, limit: 200 });
-            const byTitle = sameKind.find((e) => {
-              const n = norm(e.title);
-              return n === t || (n.length > 0 && (t.includes(n) || n.includes(t)));
-            });
+            const byTitle = sameKind.find((e) => sameName(e.title, a.title));
             if (byTitle) return { status: "exists" as const, id: byTitle.id, title: byTitle.title };
             const [top] = await repo.searchSimilar(owner, vec, 1, { kind: a.kind });
             if (top && top.score >= RESOLVE_SCORE) return { status: "exists" as const, id: top.entry.id, title: top.entry.title };
