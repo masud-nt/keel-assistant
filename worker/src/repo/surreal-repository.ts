@@ -1,5 +1,16 @@
 import { Surreal, BoundQuery, RecordId } from "surrealdb";
-import { CLEARABLE_FIELDS, type Entry, type EntryInput, type EntryPatch, type LinkInput, type SyncCursor } from "@pa/shared";
+import {
+  CLEARABLE_FIELDS,
+  type Entry,
+  type EntryInput,
+  type EntryPatch,
+  type KindDef,
+  type LinkInput,
+  type Message,
+  type Receipt,
+  type Settings,
+  type SyncCursor,
+} from "@pa/shared";
 import {
   NotFoundError,
   type ChangesPage,
@@ -7,6 +18,7 @@ import {
   type LinkRow,
   type ListFilter,
   type MemoryRepository,
+  type MessageChanges,
 } from "./memory-repository";
 
 export type SurrealConn = {
@@ -66,14 +78,17 @@ export class SurrealRepository implements MemoryRepository {
     }
   }
 
-  async createEntry(owner: string, input: EntryInput, embedding?: number[]): Promise<Entry> {
+  async createEntry(owner: string, input: EntryInput, embedding?: number[], opts: { causeMessage?: string } = {}): Promise<Entry> {
     const content: Row = { ...toDb(input), owner };
     if (embedding) content.embedding = embedding;
-    const rows = await this.q(
-      `LET $n = (CREATE ONLY entry CONTENT $c); SELECT ${ENTRY_PROJ} FROM $n.id;`,
-      { c: content },
+    const row = await this.tx<Row>(
+      `LET $n = (CREATE ONLY entry CONTENT $c);
+       LET $after = (SELECT * OMIT embedding FROM ONLY $n.id);
+       CREATE revision CONTENT { owner: $owner, entry: $n.id, before: NONE, after: $after, cause_message: $cause };
+       RETURN (SELECT ${ENTRY_PROJ} FROM ONLY $n.id);`,
+      { c: content, owner, cause: opts.causeMessage ?? undefined },
     );
-    return toEntry(rows[0]);
+    return toEntry(row);
   }
 
   async getEntry(owner: string, id: string): Promise<Entry | null> {
@@ -140,12 +155,12 @@ export class SurrealRepository implements MemoryRepository {
     return rows.map(toEntry);
   }
 
-  async link(owner: string, input: LinkInput): Promise<{ id: string }> {
+  async link(owner: string, input: LinkInput, opts: { causeMessage?: string } = {}): Promise<{ id: string }> {
     const row = await this.tx<Row>(
       `LET $ok = (SELECT VALUE id FROM entry WHERE id IN [$from, $to] AND owner = $owner AND deleted_at = NONE);
        IF array::len($ok) != 2 { THROW "not_found" };
-       RETURN (RELATE ONLY $from->link->$to CONTENT { owner: $owner, relation: $rel });`,
-      { from: eid(input.from), to: eid(input.to), owner, rel: input.relation },
+       RETURN (RELATE ONLY $from->link->$to CONTENT { owner: $owner, relation: $rel, cause_message: $cause });`,
+      { from: eid(input.from), to: eid(input.to), owner, rel: input.relation, cause: opts.causeMessage ?? undefined },
     );
     return { id: key(row.id) };
   }
@@ -220,6 +235,95 @@ export class SurrealRepository implements MemoryRepository {
     );
     return rows.map((r) => ({ entry: toEntry(r), score: 1 - Number(r.dist) }));
   }
+
+  async addMessage(
+    owner: string,
+    m: { role: "user" | "assistant"; content: string; processed?: boolean; model?: string },
+  ): Promise<Message> {
+    const c: Row = { owner, role: m.role, content: m.content, processed: m.processed ?? true };
+    if (m.model) c.model = m.model;
+    const rows = await this.q(`CREATE message CONTENT $c RETURN *, <string>created_at AS cts`, { c });
+    return toMessage(rows[0]);
+  }
+
+  async finishMessage(owner: string, id: string, patch: { processed?: boolean; partial?: boolean; receipt?: Receipt }): Promise<void> {
+    const merge: Row = {};
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) merge[k] = v;
+    await this.q(`UPDATE $id MERGE $m WHERE owner = $owner`, { id: new RecordId("message", id), m: merge, owner });
+  }
+
+  async recentMessages(owner: string, n: number): Promise<Message[]> {
+    const rows = await this.q(
+      `SELECT *, <string>created_at AS cts, <string>id AS k FROM message WHERE owner = $owner ORDER BY created_at DESC, k DESC LIMIT $n`,
+      { owner, n: Math.max(1, Math.min(200, Math.floor(n))) },
+    );
+    return rows.map(toMessage).reverse();
+  }
+
+  async getSettings(owner: string): Promise<Settings> {
+    const rows = await this.q(`SELECT * FROM $id`, { id: new RecordId("settings", owner) });
+    return toSettings(rows[0]);
+  }
+
+  async putSettings(owner: string, patch: Partial<Settings>): Promise<Settings> {
+    const merge: Row = { owner };
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) merge[k] = v;
+    const rows = await this.q(`UPSERT $id MERGE $m`, { id: new RecordId("settings", owner), m: merge });
+    return toSettings(rows[0]);
+  }
+
+  async listKinds(owner: string): Promise<KindDef[]> {
+    const rows = await this.q(`SELECT name, description, suggested_attrs FROM kind WHERE owner = $owner ORDER BY name`, { owner });
+    return rows.map((r) => ({ name: r.name, description: r.description, suggested_attrs: r.suggested_attrs ?? [] }));
+  }
+
+  async registerKind(owner: string, k: KindDef, opts: { causeMessage?: string } = {}): Promise<{ created: boolean }> {
+    const existing = await this.q(`SELECT VALUE id FROM kind WHERE owner = $owner AND name = $name`, { owner, name: k.name });
+    if (existing.length) return { created: false };
+    await this.q(`CREATE kind CONTENT $c`, {
+      c: { owner, name: k.name, description: k.description, suggested_attrs: k.suggested_attrs ?? [], cause_message: opts.causeMessage ?? undefined },
+    });
+    return { created: true };
+  }
+
+  async changesByMessage(owner: string, messageId: string): Promise<MessageChanges> {
+    const db = await this.db();
+    const [revs, links, kinds] = await db
+      .query<[Row[], RecordId[], string[]]>(
+        `SELECT entry, before, after, at, <string>at AS ats FROM revision WHERE owner = $owner AND cause_message = $m ORDER BY at;
+         SELECT VALUE id FROM link WHERE owner = $owner AND cause_message = $m;
+         SELECT VALUE name FROM kind WHERE owner = $owner AND cause_message = $m;`,
+        { owner, m: messageId },
+      )
+      .collect();
+    return {
+      revisions: revs.map((r) => ({ entry_id: key(r.entry), before: r.before ?? null, after: r.after ?? null, at: r.ats })),
+      links: links.map(key),
+      kinds,
+    };
+  }
+}
+
+function toMessage(r: Row): Message {
+  const m: Message = {
+    id: key(r.id),
+    owner: r.owner,
+    role: r.role,
+    content: r.content,
+    processed: r.processed ?? true,
+    created_at: r.cts ?? iso(r.created_at)!,
+  };
+  if (r.receipt != null) m.receipt = r.receipt;
+  if (r.partial != null) m.partial = r.partial;
+  if (r.model != null) m.model = r.model;
+  return m;
+}
+
+function toSettings(r: Row | undefined): Settings {
+  const s: Settings = { tz: r?.tz ?? "UTC" };
+  if (r?.brief_time != null) s.brief_time = r.brief_time;
+  if (r?.review_time != null) s.review_time = r.review_time;
+  return s;
 }
 
 function eid(id: string): RecordId {

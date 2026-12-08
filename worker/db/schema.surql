@@ -48,3 +48,23 @@ DEFINE FIELD OVERWRITE description     ON kind TYPE string;
 DEFINE FIELD OVERWRITE suggested_attrs ON kind TYPE array<string> DEFAULT [];
 DEFINE FIELD OVERWRITE default_view    ON kind TYPE option<string>;
 DEFINE INDEX OVERWRITE kind_owner_name ON kind FIELDS owner, name UNIQUE;
+
+DEFINE FIELD OVERWRITE cause_message ON link TYPE option<string>;
+DEFINE FIELD OVERWRITE cause_message ON kind TYPE option<string>;
+
+DEFINE TABLE OVERWRITE message SCHEMAFULL;
+DEFINE FIELD OVERWRITE owner      ON message TYPE string;
+DEFINE FIELD OVERWRITE role       ON message TYPE "user" | "assistant";
+DEFINE FIELD OVERWRITE content    ON message TYPE string;
+DEFINE FIELD OVERWRITE receipt    ON message TYPE option<object> FLEXIBLE;
+DEFINE FIELD OVERWRITE processed  ON message TYPE bool DEFAULT true;
+DEFINE FIELD OVERWRITE partial    ON message TYPE option<bool>;
+DEFINE FIELD OVERWRITE model      ON message TYPE option<string>;
+DEFINE FIELD OVERWRITE created_at ON message TYPE datetime VALUE $before OR time::now() READONLY;
+DEFINE INDEX OVERWRITE message_owner_created ON message FIELDS owner, created_at;
+
+DEFINE TABLE OVERWRITE settings SCHEMAFULL;
+DEFINE FIELD OVERWRITE owner       ON settings TYPE string;
+DEFINE FIELD OVERWRITE tz          ON settings TYPE string DEFAULT "UTC";
+DEFINE FIELD OVERWRITE brief_time  ON settings TYPE option<string>;
+DEFINE FIELD OVERWRITE review_time ON settings TYPE option<string>;

@@ -51,7 +51,7 @@ describe("SurrealRepository entries", () => {
     const db = await openDb(conn);
     const [revs] = await db
       .query<[Array<{ before: { title: string }; after: { title: string }; cause_message: string; owner: string }>]>(
-        "SELECT * FROM revision",
+        "SELECT * FROM revision WHERE before != NONE",
       )
       .collect();
     await db.close();
