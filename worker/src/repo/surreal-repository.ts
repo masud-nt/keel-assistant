@@ -1,0 +1,247 @@
+import { Surreal, BoundQuery, RecordId } from "surrealdb";
+import type { Entry, EntryInput, EntryPatch, LinkInput, SyncCursor } from "@pa/shared";
+import {
+  NotFoundError,
+  type ChangesPage,
+  type LinkChange,
+  type LinkRow,
+  type ListFilter,
+  type MemoryRepository,
+} from "./memory-repository";
+
+export type SurrealConn = { url: string; ns: string; db: string; user: string; pass: string };
+
+const DATE_FIELDS = ["due_at", "remind_at"] as const;
+// Projection used for every entry read: no embedding, full-precision timestamps as strings.
+const ENTRY_FIELDS = "*, <string>id AS sid, <string>created_at AS cts, <string>updated_at AS uts";
+const ENTRY_PROJ = `${ENTRY_FIELDS} OMIT embedding`;
+
+type Row = Record<string, any>;
+
+export class SurrealRepository implements MemoryRepository {
+  private dbp: Promise<Surreal> | null = null;
+
+  constructor(private readonly conn: SurrealConn) {}
+
+  private db(): Promise<Surreal> {
+    if (!this.dbp) {
+      const db = new Surreal();
+      this.dbp = db
+        .connect(this.conn.url, {
+          namespace: this.conn.ns,
+          database: this.conn.db,
+          authentication: { username: this.conn.user, password: this.conn.pass },
+        })
+        .then(() => db);
+      this.dbp.catch(() => (this.dbp = null));
+    }
+    return this.dbp;
+  }
+
+  private async q<T = Row[]>(sql: string, vars: Record<string, unknown> = {}): Promise<T> {
+    const db = await this.db();
+    const res = await db.query(sql, vars).collect();
+    return res[res.length - 1] as T;
+  }
+
+  private async tx<T = unknown>(sql: string, vars: Record<string, unknown>): Promise<T> {
+    const db = await this.db();
+    try {
+      const res = await db.transaction([new BoundQuery(sql, vars)]);
+      return res[res.length - 1] as T;
+    } catch (e) {
+      if (e instanceof Error && /not_found/.test(e.message)) throw new NotFoundError();
+      throw e;
+    }
+  }
+
+  async createEntry(owner: string, input: EntryInput, embedding?: number[]): Promise<Entry> {
+    const content: Row = { ...toDb(input), owner };
+    if (embedding) content.embedding = embedding;
+    const rows = await this.q(
+      `LET $n = (CREATE ONLY entry CONTENT $c); SELECT ${ENTRY_PROJ} FROM $n.id;`,
+      { c: content },
+    );
+    return toEntry(rows[0]);
+  }
+
+  async getEntry(owner: string, id: string): Promise<Entry | null> {
+    const rows = await this.q(`SELECT ${ENTRY_PROJ} FROM $id WHERE owner = $owner`, { id: eid(id), owner });
+    return rows[0] ? toEntry(rows[0]) : null;
+  }
+
+  async updateEntry(
+    owner: string,
+    id: string,
+    patch: EntryPatch,
+    opts: { causeMessage?: string; embedding?: number[] } = {},
+  ): Promise<Entry> {
+    const merge: Row = toDb(patch);
+    if (opts.embedding) merge.embedding = opts.embedding;
+    const row = await this.tx<Row>(
+      `LET $before = (SELECT * OMIT embedding FROM ONLY $id WHERE owner = $owner);
+       IF $before = NONE { THROW "not_found" };
+       UPDATE $id MERGE $merge;
+       LET $after = (SELECT * OMIT embedding FROM ONLY $id);
+       CREATE revision CONTENT { owner: $owner, entry: $id, before: $before, after: $after, cause_message: $cause };
+       RETURN (SELECT ${ENTRY_PROJ} FROM ONLY $id);`,
+      { id: eid(id), owner, merge, cause: opts.causeMessage ?? undefined },
+    );
+    return toEntry(row);
+  }
+
+  async softDelete(owner: string, id: string, opts: { causeMessage?: string } = {}): Promise<void> {
+    await this.tx(
+      `LET $before = (SELECT * OMIT embedding FROM ONLY $id WHERE owner = $owner);
+       IF $before = NONE { THROW "not_found" };
+       UPDATE $id SET deleted_at = time::now();
+       LET $after = (SELECT * OMIT embedding FROM ONLY $id);
+       CREATE revision CONTENT { owner: $owner, entry: $id, before: $before, after: $after, cause_message: $cause };
+       RETURN NONE;`,
+      { id: eid(id), owner, cause: opts.causeMessage ?? undefined },
+    );
+  }
+
+  async listEntries(owner: string, f: ListFilter): Promise<Entry[]> {
+    const where = ["owner = $owner", "deleted_at = NONE"];
+    const vars: Row = { owner, limit: f.limit ?? 100 };
+    if (f.kind) (where.push("kind = $kind"), (vars.kind = f.kind));
+    if (f.status) (where.push("status = $status"), (vars.status = f.status));
+    if (f.scheduledFor) (where.push("scheduled_for = $sf"), (vars.sf = f.scheduledFor));
+    if (f.dueBefore) (where.push("due_at != NONE AND due_at < $due"), (vars.due = new Date(f.dueBefore)));
+    if (f.linkedTo) {
+      where.push(
+        `id IN array::union(
+           (SELECT VALUE in FROM link WHERE out = $lt AND owner = $owner AND deleted_at = NONE),
+           (SELECT VALUE out FROM link WHERE in = $lt AND owner = $owner AND deleted_at = NONE))`,
+      );
+      vars.lt = eid(f.linkedTo);
+    }
+    const rows = await this.q(
+      `SELECT ${ENTRY_PROJ} FROM entry WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT $limit`,
+      vars,
+    );
+    return rows.map(toEntry);
+  }
+
+  async link(owner: string, input: LinkInput): Promise<{ id: string }> {
+    const row = await this.tx<Row>(
+      `LET $ok = (SELECT VALUE id FROM entry WHERE id IN [$from, $to] AND owner = $owner AND deleted_at = NONE);
+       IF array::len($ok) != 2 { THROW "not_found" };
+       RETURN (RELATE ONLY $from->link->$to CONTENT { owner: $owner, relation: $rel });`,
+      { from: eid(input.from), to: eid(input.to), owner, rel: input.relation },
+    );
+    return { id: key(row.id) };
+  }
+
+  async unlink(owner: string, linkId: string): Promise<void> {
+    await this.q(`UPDATE $id SET deleted_at = time::now() WHERE owner = $owner AND deleted_at = NONE`, {
+      id: new RecordId("link", linkId),
+      owner,
+    });
+  }
+
+  async linksOf(owner: string, entryId: string): Promise<LinkRow[]> {
+    const rows = await this.q(
+      `SELECT id, in, out, relation FROM link
+       WHERE owner = $owner AND deleted_at = NONE AND (in = $e OR out = $e)`,
+      { owner, e: eid(entryId) },
+    );
+    return rows.map((r) => ({ id: key(r.id), from: key(r.in), to: key(r.out), relation: r.relation }));
+  }
+
+  async changesSince(owner: string, cursor: SyncCursor | null, limit: number): Promise<ChangesPage> {
+    const vars: Row = { owner, n: limit + 1 };
+    let after = "";
+    if (cursor) {
+      after = "AND (updated_at > <datetime>$ts OR (updated_at = <datetime>$ts AND <string>id > $sid))";
+      vars.ts = cursor.ts;
+      vars.sid = cursor.id;
+    }
+    const db = await this.db();
+    const [eRows, lRows] = await db
+      .query<[Row[], Row[]]>(
+        `SELECT ${ENTRY_FIELDS}, <string>id AS k OMIT embedding FROM entry WHERE owner = $owner ${after} ORDER BY updated_at, k LIMIT $n;
+         SELECT id, in, out, relation, deleted_at, updated_at, <string>id AS sid, <string>updated_at AS uts, <string>id AS k
+           FROM link WHERE owner = $owner ${after} ORDER BY updated_at, k LIMIT $n;`,
+        vars,
+      )
+      .collect();
+
+    type Item = { uts: string; sid: string; e?: Row; l?: Row };
+    const items: Item[] = [
+      ...eRows.map((r) => ({ uts: r.uts, sid: r.sid, e: r })),
+      ...lRows.map((r) => ({ uts: r.uts, sid: r.sid, l: r })),
+    ].sort((a, b) => cmpTs(a.uts, b.uts) || (a.sid < b.sid ? -1 : a.sid > b.sid ? 1 : 0));
+
+    const page = items.slice(0, limit);
+    const last = page[page.length - 1];
+    return {
+      entries: page.filter((i) => i.e).map((i) => toEntry(i.e!)),
+      links: page.filter((i) => i.l).map((i) => toLinkChange(i.l!)),
+      next: last ? { ts: last.uts, id: last.sid } : cursor,
+      hasMore: items.length > limit,
+    };
+  }
+
+  async searchSimilar(): Promise<Array<{ entry: Entry; score: number }>> {
+    throw new Error("searchSimilar: implemented in Task 4");
+  }
+}
+
+function eid(id: string): RecordId {
+  return new RecordId("entry", id);
+}
+
+function key(rid: unknown): string {
+  return String((rid as RecordId).id);
+}
+
+/** Datetimes as ISO strings with full precision; equal-precision strings sort chronologically, but
+ * SurrealDB may print different fractional lengths, so compare as normalized nanosecond strings. */
+function cmpTs(a: string, b: string): number {
+  const na = normTs(a);
+  const nb = normTs(b);
+  return na < nb ? -1 : na > nb ? 1 : 0;
+}
+function normTs(s: string): string {
+  const m = /^(.*?)(?:\.(\d+))?Z$/.exec(s);
+  if (!m) return s;
+  return `${m[1]}.${(m[2] ?? "").padEnd(9, "0")}Z`;
+}
+
+function toDb(input: Partial<EntryInput>): Row {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (v === undefined) continue;
+    out[k] = (DATE_FIELDS as readonly string[]).includes(k) ? new Date(v as string) : v;
+  }
+  return out;
+}
+
+function iso(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  return String(v);
+}
+
+function toEntry(r: Row): Entry {
+  const e: Row = {
+    id: key(r.id),
+    owner: r.owner,
+    kind: r.kind,
+    title: r.title,
+    body: r.body ?? "",
+    attrs: r.attrs ?? {},
+    created_at: r.cts ?? iso(r.created_at),
+    updated_at: r.uts ?? iso(r.updated_at),
+  };
+  for (const k of ["status", "priority", "scheduled_for", "source_message"]) if (r[k] != null) e[k] = r[k];
+  for (const k of ["due_at", "remind_at", "deleted_at"]) if (r[k] != null) e[k] = iso(r[k]);
+  return e as Entry;
+}
+
+function toLinkChange(r: Row): LinkChange {
+  const l: LinkChange = { id: key(r.id), from: key(r.in), to: key(r.out), relation: r.relation, updated_at: r.uts };
+  if (r.deleted_at != null) l.deleted_at = iso(r.deleted_at);
+  return l;
+}
