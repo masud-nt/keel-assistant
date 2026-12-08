@@ -22,7 +22,15 @@ export const EntryInput = z.object({
 });
 export type EntryInput = z.infer<typeof EntryInput>;
 
-export const EntryPatch = EntryInput.partial();
+/** Partial update. Reserved fields accept null to clear them. `attrs`, when present, replaces the whole attrs object. */
+export const EntryPatch = EntryInput.partial().extend({
+  status: EntryStatus.nullable().optional(),
+  priority: Priority.nullable().optional(),
+  due_at: isoDateTime.nullable().optional(),
+  remind_at: isoDateTime.nullable().optional(),
+  scheduled_for: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+});
+export const CLEARABLE_FIELDS = ["status", "priority", "due_at", "remind_at", "scheduled_for"] as const;
 export type EntryPatch = z.infer<typeof EntryPatch>;
 
 export type Entry = EntryInput & {

@@ -12,6 +12,8 @@ Decides whether SurrealDB Earth (Free) stays as the database (design spec §4.4b
 
 Workers AI cost: ~44 embeddings/day, far inside the free allowance.
 
+Note: the Worker opens a new SurrealDB HTTP connection (with sign-in) per request, so measured latency includes that round-trip. Active hours are what decide the gate; latency is secondary.
+
 ## Procedure
 1. **(You)** Create a SurrealDB Earth **Free** instance. Note its URL and create a database user (namespace `pa`, database `main`).
 2. Apply the schema:

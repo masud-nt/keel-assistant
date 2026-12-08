@@ -15,7 +15,10 @@ class BadRequest extends Error {}
 
 const RecallBody = z.object({ query: z.string().min(1), k: z.number().int().min(1).max(20).default(8), kind: z.string().optional() });
 const SyncQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(200) });
-const CursorSchema = z.object({ ts: z.string().min(1), id: z.string().min(1) });
+const CursorSchema = z.object({
+  ts: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/),
+  id: z.string().min(1),
+});
 
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   let raw: unknown;

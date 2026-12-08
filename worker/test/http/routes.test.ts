@@ -103,3 +103,30 @@ describe("routes", () => {
     expect(embedCalls).toEqual(["pricing for D"]);
   });
 });
+
+describe("routes review fixes", () => {
+  const enc = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  it("well-formed cursor with a bad timestamp → 400", async () => {
+    const res = await req(`/sync?cursor=${enc({ ts: "abc", id: "x" })}`, { headers: auth });
+    expect(res.status).toBe(400);
+  });
+
+  it("PATCH attrs embeds the new attrs, not the old ones", async () => {
+    const created = (await (
+      await req("/entries", { method: "POST", headers: auth, body: JSON.stringify({ kind: "idea", title: "a", attrs: { old: 1 } }) })
+    ).json()) as { id: string };
+    embedCalls = [];
+    await req(`/entries/${created.id}`, { method: "PATCH", headers: auth, body: JSON.stringify({ attrs: { fresh: 2 } }) });
+    expect(embedCalls[0]).toContain('"fresh":2');
+    expect(embedCalls[0]).not.toContain('"old"');
+  });
+
+  it("PATCH due_at:null is accepted", async () => {
+    const created = (await (
+      await req("/entries", { method: "POST", headers: auth, body: JSON.stringify({ kind: "task", title: "a", due_at: "2026-12-20T10:00:00Z" }) })
+    ).json()) as { id: string };
+    const res = await req(`/entries/${created.id}`, { method: "PATCH", headers: auth, body: JSON.stringify({ due_at: null }) });
+    expect(res.status).toBe(200);
+  });
+});

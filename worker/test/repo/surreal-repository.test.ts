@@ -162,3 +162,19 @@ describe("SurrealRepository changesSince", () => {
     expect(again.next).toEqual(first.next);
   });
 });
+
+describe("SurrealRepository update semantics", () => {
+  it("null clears a reserved field", async () => {
+    const e = await repo.createEntry("a", { kind: "task", title: "t", due_at: "2026-12-20T10:00:00.000Z", priority: "high" });
+    const u = await repo.updateEntry("a", e.id, { due_at: null, priority: null });
+    expect(u.due_at).toBeUndefined();
+    expect(u.priority).toBeUndefined();
+    expect((await repo.getEntry("a", e.id))!.due_at).toBeUndefined();
+  });
+
+  it("attrs in a patch replaces the whole attrs object", async () => {
+    const e = await repo.createEntry("a", { kind: "idea", title: "t", attrs: { x: { y: 1, z: 2 }, keep: true } });
+    const u = await repo.updateEntry("a", e.id, { attrs: { x: { y: 5 } } });
+    expect(u.attrs).toEqual({ x: { y: 5 } });
+  });
+});

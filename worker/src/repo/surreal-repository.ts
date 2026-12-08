@@ -1,5 +1,5 @@
 import { Surreal, BoundQuery, RecordId } from "surrealdb";
-import type { Entry, EntryInput, EntryPatch, LinkInput, SyncCursor } from "@pa/shared";
+import { CLEARABLE_FIELDS, type Entry, type EntryInput, type EntryPatch, type LinkInput, type SyncCursor } from "@pa/shared";
 import {
   NotFoundError,
   type ChangesPage,
@@ -76,16 +76,21 @@ export class SurrealRepository implements MemoryRepository {
     patch: EntryPatch,
     opts: { causeMessage?: string; embedding?: number[] } = {},
   ): Promise<Entry> {
-    const merge: Row = toDb(patch);
+    // Semantics: null clears a reserved field; attrs replaces the whole object; other fields merge.
+    const { attrs, ...rest } = patch;
+    const merge: Row = toDb(rest);
     if (opts.embedding) merge.embedding = opts.embedding;
+    const clear = CLEARABLE_FIELDS.filter((f) => patch[f] === null);
+    const sets = [...clear.map((f) => `${f} = NONE`), ...(attrs !== undefined ? ["attrs = $attrs"] : [])];
     const row = await this.tx<Row>(
       `LET $before = (SELECT * OMIT embedding FROM ONLY $id WHERE owner = $owner);
        IF $before = NONE { THROW "not_found" };
        UPDATE $id MERGE $merge;
+       ${sets.length ? `UPDATE $id SET ${sets.join(", ")};` : ""}
        LET $after = (SELECT * OMIT embedding FROM ONLY $id);
        CREATE revision CONTENT { owner: $owner, entry: $id, before: $before, after: $after, cause_message: $cause };
        RETURN (SELECT ${ENTRY_PROJ} FROM ONLY $id);`,
-      { id: eid(id), owner, merge, cause: opts.causeMessage ?? undefined },
+      { id: eid(id), owner, merge, attrs, cause: opts.causeMessage ?? undefined },
     );
     return toEntry(row);
   }
@@ -227,10 +232,10 @@ function normTs(s: string): string {
   return `${m[1]}.${(m[2] ?? "").padEnd(9, "0")}Z`;
 }
 
-function toDb(input: Partial<EntryInput>): Row {
+function toDb(input: Record<string, unknown>): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(input)) {
-    if (v === undefined) continue;
+    if (v === undefined || v === null) continue;
     out[k] = (DATE_FIELDS as readonly string[]).includes(k) ? new Date(v as string) : v;
   }
   return out;
