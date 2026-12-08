@@ -30,6 +30,8 @@ const app = createApp({
       userText: a.userText,
       tz: a.tz,
       now: a.now,
+      attachments: a.attachments,
+      preChanges: a.preChanges,
     }),
 });
 

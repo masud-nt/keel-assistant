@@ -125,3 +125,25 @@ describe("prompt calendar and empty replies", () => {
     expect(r.reply).toBe("Done.");
   });
 });
+
+describe("attachments in the loop", () => {
+  it("preChanges appear first in receipt and summary counts 1 image", async () => {
+    const model = scripted([text("Filed.")]);
+    const r = await runAssistant({
+      ...base(),
+      model,
+      userText: "photo",
+      preChanges: [{ op: "created", entry_id: "img1", kind: "image", title: "Photo" }],
+    });
+    expect(r.receipt.changes[0]).toMatchObject({ op: "created", kind: "image" });
+    expect(r.receipt.summary).toBe("Saved: 1 image");
+  });
+
+  it("attachments add the attach paragraph to the system prompt", async () => {
+    const model = scripted([text("ok")]);
+    await runAssistant({ ...base(), model, userText: "see photo", attachments: [{ id: "img1", title: "Photo" }] });
+    const prompt = JSON.stringify((model as unknown as { doGenerateCalls: Array<{ prompt: unknown }> }).doGenerateCalls[0].prompt);
+    expect(prompt).toContain("attached 1 image(s) with ids img1");
+    expect(prompt).toContain("attached_to");
+  });
+});

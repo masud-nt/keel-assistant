@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { EntryInput, EntryPatch, LinkInput, type Message, type SyncCursor } from "@pa/shared";
+import { EntryInput, EntryPatch, LinkInput, type Change, type Message, type SyncCursor } from "@pa/shared";
 import type { Env } from "../env";
 import { NotFoundError, type MemoryRepository } from "../repo/memory-repository";
 import { entryEmbeddingText } from "../ai/embed";
@@ -17,6 +17,10 @@ export type AssistantCall = {
   tz: string;
   now: Date;
   modelOverride?: string;
+  /** Image entries created from this message's attachments (the model links them). */
+  attachments?: Array<{ id: string; title: string }>;
+  /** Changes made before the model ran (image entries); prepended to the receipt. */
+  preChanges?: Change[];
 };
 
 export type AppDeps = {
@@ -29,7 +33,18 @@ class BadRequest extends Error {}
 
 const RecallBody = z.object({ query: z.string().min(1), k: z.number().int().min(1).max(20).default(8), kind: z.string().optional() });
 const SyncQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(200) });
-const ChatBody = z.object({ text: z.string().trim().min(1).max(8000) });
+const Attachment = z.object({
+  key: z.string().min(1),
+  thumb_key: z.string().min(1).optional(),
+  mime: z.string().min(1),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  bytes: z.number().int().nonnegative().optional(),
+});
+const ChatBody = z
+  .object({ text: z.string().max(8000).default(""), attachments: z.array(Attachment).max(10).default([]) })
+  .transform((b) => ({ ...b, text: b.text.trim() }))
+  .refine((b) => b.text.length > 0 || b.attachments.length > 0, "text or attachments required");
 const UndoBody = z.object({ message_id: z.string().min(1) });
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const SettingsBody = z.object({
@@ -153,13 +168,28 @@ export function createApp(deps: AppDeps) {
   };
 
   app.post("/chat", async (c) => {
-    const { text } = await body(c, ChatBody);
+    const { text, attachments } = await body(c, ChatBody);
     const d = dev(c);
     const repo = deps.repo(c.env);
+    for (const a of attachments) {
+      for (const k of [a.key, a.thumb_key].filter((x): x is string => !!x)) {
+        if (!ownsKey(d.owner, k) || !(await c.env.MEDIA.head(k))) throw new BadRequest(`unknown attachment ${k}`);
+      }
+    }
     const [recent, settings] = await Promise.all([repo.recentMessages(d.owner, 20), repo.getSettings(d.owner)]);
     // Unprocessed (queued) user messages are not shown to the model, so they can't be acted on twice.
     const history = recent.filter((m) => m.processed).slice(-10);
     const userMsg = await repo.addMessage(d.owner, { role: "user", content: text, processed: false });
+    // Attachments are filed deterministically as image entries before the model runs; the model only links them.
+    const imgTitle = text ? text.slice(0, 60) : "Photo";
+    const preChanges: Change[] = [];
+    const images: Array<{ id: string; title: string }> = [];
+    for (const a of attachments) {
+      const input = { kind: "image", title: imgTitle, attrs: { file: a }, source_message: userMsg.id };
+      const e = await repo.createEntry(d.owner, input, await deps.embed(c.env, entryEmbeddingText(input)), { causeMessage: userMsg.id });
+      images.push({ id: e.id, title: e.title });
+      preChanges.push({ op: "created", entry_id: e.id, kind: "image", title: e.title });
+    }
     let result: RunResult;
     try {
       result = await deps.assistant(c.env, {
@@ -170,6 +200,8 @@ export function createApp(deps: AppDeps) {
         tz: settings.tz,
         now: d.now,
         modelOverride: d.model,
+        attachments: images,
+        preChanges,
       });
     } catch (e) {
       if (e instanceof ModelUnavailableError) {
