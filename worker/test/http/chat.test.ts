@@ -127,3 +127,18 @@ describe("/chat review fixes", () => {
     expect(calls[1].history.map((m) => m.content)).toEqual([]);
   });
 });
+
+describe("GET /entries/:id and /today routes", () => {
+  it("GET /entries/unknown → 404; existing → detail", async () => {
+    expect((await req("/entries/nope", { headers: auth })).status).toBe(404);
+    const e = await repo.createEntry("me", { kind: "task", title: "t" });
+    const d = (await (await req(`/entries/${e.id}`, { headers: auth })).json()) as { entry: { title: string }; links: unknown[]; images: unknown[] };
+    expect(d).toMatchObject({ entry: { title: "t" }, links: [], images: [] });
+  });
+
+  it("GET /today uses settings tz", async () => {
+    await repo.putSettings("me", { tz: "Asia/Dhaka" });
+    const t = (await (await req("/today", { headers: auth })).json()) as { date: string };
+    expect(t.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});

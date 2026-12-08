@@ -7,6 +7,7 @@ import { entryEmbeddingText } from "../ai/embed";
 import { bearerAuth } from "./auth";
 import { ModelUnavailableError, type RunResult } from "../assistant/run";
 import { undoMessage, ChangedSinceError } from "../assistant/undo";
+import { buildEntryDetail, buildToday } from "../assistant/today";
 import { AUDIO_MIMES, MAX_AUDIO_BYTES, TranscribeError } from "../ai/transcribe";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, newMediaKey, ownsKey, thumbKeyFor } from "../media/keys";
 
@@ -117,6 +118,19 @@ export function createApp(deps: AppDeps) {
   app.get("/health", (c) => c.json({ ok: true }));
 
   app.use("*", bearerAuth);
+
+  app.get("/today", async (c) => {
+    const d = dev(c);
+    const repo = deps.repo(c.env);
+    const settings = await repo.getSettings(d.owner);
+    return c.json(await buildToday(repo, d.owner, settings.tz, d.now));
+  });
+
+  app.get("/entries/:id", async (c) => {
+    const detail = await buildEntryDetail(deps.repo(c.env), dev(c).owner, c.req.param("id"));
+    if (!detail) throw new NotFoundError();
+    return c.json(detail);
+  });
 
   app.post("/entries", async (c) => {
     const input = await body(c, EntryInput);
