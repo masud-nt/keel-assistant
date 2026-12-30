@@ -83,26 +83,51 @@ async function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-/** Reads the server-sent events of a Workers AI answer, in either of the two shapes its models use. */
+/** The standard has a second argument here, and so does the runtime. Its types don't. */
+type Reader = { read(view: Uint8Array, opts: { min: number }): Promise<{ done: boolean; value?: Uint8Array }>; releaseLock(): void };
+
+const READ_BYTES = 16_384;
+/** About six words. Every word comes in 400 bytes of JSON. */
+const EAGER_BYTES = 2400;
+/** About five words, or a tenth of a second. */
+const BATCH_BYTES = 2000;
+
+/**
+ * Reads the server-sent events of a Workers AI answer, in either of the two shapes its models use.
+ * The first words are passed on as they come. After that it waits for a few at a time: waking up is most of what a word
+ * costs, and a long answer would otherwise take several times the computing time a request may use.
+ */
 export async function* readModelStream(body: ReadableStream<Uint8Array>): AsyncGenerator<ModelEvent> {
-  const reader = body.getReader();
+  const reader = body.getReader({ mode: "byob" }) as unknown as Reader;
   const decoder = new TextDecoder();
   let buffer = "";
+  let seen = 0;
+  let space: ArrayBufferLike = new ArrayBuffer(READ_BYTES);
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const { done, value } = await reader.read(new Uint8Array(space), { min: seen < EAGER_BYTES ? 1 : BATCH_BYTES });
+      seen += value?.byteLength ?? 0;
+      buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split("\n");
       buffer = done ? "" : lines.pop()!;
-      for (const line of lines) yield* readLine(line);
+      let text = "";
+      let usage: Usage | undefined;
+      for (const line of lines) {
+        const ev = readLine(line);
+        if (ev?.text) text += ev.text;
+        if (ev?.usage) usage = ev.usage;
+      }
+      if (text) yield { text };
+      if (usage) yield { usage };
       if (done) return;
+      if (value) space = value.buffer;
     }
   } finally {
     reader.releaseLock();
   }
 }
 
-function* readLine(line: string): Generator<ModelEvent> {
+function readLine(line: string): { text?: string; usage?: Usage } | undefined {
   if (!line.startsWith("data:")) return;
   const data = line.slice(5).trim();
   if (!data || data === "[DONE]") return;
@@ -115,8 +140,10 @@ function* readLine(line: string): Generator<ModelEvent> {
   const error = j.errors?.[0]?.message ?? j.error?.message ?? (typeof j.error === "string" ? j.error : undefined);
   if (error) throw new Error(error);
   const text = j.choices?.[0]?.delta?.content ?? j.response ?? (j.type === "response.output_text.delta" ? j.delta : undefined);
-  if (typeof text === "string" && text) yield { text };
   const u = j.usage ?? j.response?.usage;
   const [tokensIn, tokensOut] = [u?.prompt_tokens ?? u?.input_tokens, u?.completion_tokens ?? u?.output_tokens];
-  if (typeof tokensIn === "number" && typeof tokensOut === "number" && tokensIn + tokensOut > 0) yield { usage: { in: tokensIn, out: tokensOut } };
+  return {
+    ...(typeof text === "string" ? { text } : {}),
+    ...(typeof tokensIn === "number" && typeof tokensOut === "number" && tokensIn + tokensOut > 0 ? { usage: { in: tokensIn, out: tokensOut } } : {}),
+  };
 }
