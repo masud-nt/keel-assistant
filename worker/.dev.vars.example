@@ -1,8 +1,13 @@
-# Local dev against the docker SurrealDB (root user). Production values are Wrangler secrets.
-AUTH_TOKEN=change-me-long-random-string
-SURREAL_URL=http://127.0.0.1:8000
-SURREAL_NS=pa
+# Copy to .dev.vars. For `wrangler dev` against a SurrealDB in Docker (docs/setup-new-machine.md).
+# In production, vars are in wrangler.jsonc and the rest are Wrangler secrets.
+PUBLIC_URL=http://localhost:8787
+BETTER_AUTH_SECRET=only-for-local-development-0000000000
+AUTH_TOKEN=devtoken
+SURREAL_URL=http://127.0.0.1:8010
+SURREAL_NS=main
 SURREAL_DB=main
 SURREAL_USER=root
 SURREAL_PASS=root
 SURREAL_AUTH_LEVEL=root
+# Lets the evals pick a model and a data set per request. Never set this in production.
+ALLOW_DEV_OVERRIDES=1
