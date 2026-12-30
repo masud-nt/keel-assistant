@@ -1,32 +1,60 @@
-# Assistant model eval — 2026-12-08
+# Which model runs the assistant
 
-**Method.**
-- Ran `evals/`: 8 fictional fixtures (companies A–E) sent through `/chat` on a local Worker, with the real Workers AI binding and a local SurrealDB 4.
-- Scoring: share of expected memories found, with the right kind, project and date. Penalties: −0.25 per duplicate project, and −0.05 per extra entry beyond 2.
-- The system prompt includes a 14-day calendar, added after a first run where glm-4.7-flash got "Friday" wrong.
+**Decision (2026-12-30):** `@cf/google/gemma-4-26b-a4b-it` for everything, photos included. Fallback: `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, tried only while nothing of an answer has been shown yet.
 
-| Fixture | glm-4.7-flash | gpt-oss-120b | granite-4.0-h-micro |
-|---|---|---|---|
-| 01 single deadline ("by Friday 5pm") | 1.00 | 1.00 | 0.00 |
-| 02 brain dump for B | 0.50 | 0.50 | 0.00 |
-| 03 decision + task for C | 0.50 | 1.00 | 0.00 |
-| 04 idea | 1.00 | 1.00 | 0.00 |
-| 05 "Company B" / "B" / "B startup" | 0.50 | 1.00 | 0.00 |
-| 06 "tomorrow" at 23:30 Dhaka | 1.00 | 1.00 | 0.00 |
-| 07 complete by description | 1.00 | 1.00 | 0.00 |
-| 08 person note | 1.00 | 1.00 | 0.00 |
-| **Mean** | **0.81** | **0.94** | **0.00** |
+Before, version 1 used `gpt-oss-120b` in a tool-calling loop: 5–11 s per reply and about 192 neurons per message. Now a reply takes about 1.2 s and 18 neurons, so the free 10,000 neurons a day go about 11 times further.
 
-**Measured cost** (Cloudflare analytics, same day):
+## How it was measured
+- `evals/`: made-up conversations in a made-up world (companies such as Northwind, Lumen and Shop D). A case sends one message with the context the app would send, applies the model's actions with the app's own code, and checks the result: is the item there, with the right kind, project and day, and is nothing else touched?
+- Score: share of checks passed, averaged over the cases. "Perfect": cases with every check passed.
+- Through a local `wrangler dev` with the real Workers AI, prompts of about 1,600 tokens, temperature 0. Seconds are the median, with the 90th percentile in brackets. They include the trip from Dhaka to Cloudflare.
+- Neurons are worked out from the token counts Workers AI reports and its price list of 30 December 2026.
 
-| Model | ~neurons / message | ~neurons for 20 messages/day |
-|---|---|---|
-| gpt-oss-120b | 192 | 3,800 |
-| glm-4.7-flash | 61 | 1,200 |
-| granite-4.0-h-micro | 5 | 100 (never produced usable tool calls) |
+## First round: same first prompt for all
+The full set for the cheap models, five quick cases for the expensive ones, to stay inside the free allowance.
 
-Embeddings (bge-base-en-v1.5) cost under 0.1 neuron each.
+| Model | Cases | Score | Perfect | First word | Whole answer | Neurons per message | Errors |
+|---|---|---|---|---|---|---|---|
+| **gemma-4-26b-a4b-it** | 32 | 0.876 | 23 | 1.5 (2.2) | 2.2 (3.1) | 15.8 | 1 timeout |
+| glm-4.7-flash | 32 | 0.722 | 11 | 0.8 (1.2) | 1.4 (5.7) | 11.8 | none |
+| phonellm-mini-alpha-2 | 32 | 0.451 | 6 | 0.7 (1.2) | 0.9 (1.4) | 9.3 | 3, no capacity |
+| llama-3.3-70b-instruct-fp8-fast | 5 | 1.000 | 5 | 1.3 (1.7) | 2.0 (3.6) | 58.2 | none |
+| gpt-oss-120b | 5 | 0.950 | 4 | 3.0 (3.8) | 3.2 (5.0) | 63.0 | none |
+| mistral-small-3.1-24b | 5 | 0.900 | 4 | 1.0 (1.3) | 1.6 (5.8) | 59.0 | none |
+| qwen3.8-27b | 5 | 0.871 | 3 | 1.0 (2.4) | 2.6 (5.5) | 102.8 | none |
+| llama-4-scout | 5 | 0.771 | 2 | 3.5 (5.3) | 10.6 (17.5) | 44.4 | none |
+| gpt-oss-20b | 5 | 0.550 | 2 | 1.6 (6.0) | 1.6 (6.0) | 23.3 | 2 empty answers |
 
-**Pick: `@cf/openai/gpt-oss-120b`.** It has the highest score, and its daily estimate stays under the 6,000-neuron budget, which leaves room for the brief, review and embeddings within the free 10,000/day. **Fallback:** `@cf/zai-org/glm-4.7-flash`. Switch to it if real usage regularly exceeds the allowance.
+- **glm-4.7-flash** was the fastest usable one, but it changed things nobody asked for: it marked items as done on a plain "thanks". For something that keeps your commitments, that rules it out.
+- **llama-3.3-70b** was perfect on its five cases and costs almost four times as much, so it is the fallback.
 
-**Known gap (fixture 02):** both models merged "I own the backend and the payment flow" into one decision instead of two tasks. We'll revisit with real usage before tuning the prompt further, to avoid overfitting to the fixtures.
+## Second round: improving the prompt on Gemma
+| Prompt | Cases | Score | Perfect | First word | Whole answer | Neurons per message | Errors |
+|---|---|---|---|---|---|---|---|
+| first | 32 | 0.876 | 23 | 1.5 (2.2) | 2.2 (3.1) | 15.8 | 1 timeout |
+| second | 32 | 0.904 | 26 | 1.0 (1.5) | 1.6 (2.8) | 15.1 | 1 timeout |
+| third: days in words, not dates | 32 | 0.969 | 30 | 1.0 (1.6) | 1.9 (3.4) | 15.8 | none |
+| fourth: offers only what it can do | 33 | 0.973 | 31 | 1.1 (1.8) | 1.7 (3.4) | 16.1 | none |
+| fifth: more examples, ten more cases | 43 | 0.981 | 41 | 0.8 (1.3) | 1.2 (2.1) | 17.6 | none |
+
+The biggest step was letting the model repeat a day the way it was said ("next monday") and working out the date in code.
+
+The ten cases added for the fifth prompt came from trying the app: messages written from an item's or project's page ("move this to Friday"), repeating items, clashing appointments, and small talk that must change nothing.
+
+The two misses of the fifth run were an example that had got lost and a check that was too strict. Both were fixed and run again two or three times, with 17 of 18 answers perfect. The full set wasn't run again after that.
+
+### The evening review
+Trying the app showed more faults: with a full day ahead, the review still put things on it, its closing sentence proposed moves that its own suggestions didn't make, and it wanted to drop something only a week late. A case for that failed 3 times out of 3. With clearer rules, and with the number of days something is late written out instead of left to the model, both review cases passed 3 times out of 3.
+
+## What these numbers don't say
+- Only Gemma ran on the improved prompts. The others might gain as much.
+- Five cases are a rough impression, not a ranking. The expensive models were only tried on those.
+- Mostly one run per case. Single cases can go the other way on another day.
+- The cases were written by the same author as the prompt, in English, about made-up companies.
+- **Still wrong now and then:** a long rambling voice note, where one meeting out of several things isn't filed as its own event.
+
+## Running it again
+See `evals/README.md`. The full set of 44 cases on Gemma costs about 770 neurons.
+
+## Version 1's comparison (2026-12-08)
+Eight cases through the tool-calling loop: gpt-oss-120b 0.94 at 192 neurons per message, glm-4.7-flash 0.81 at 61, granite-4.0-h-micro 0.00. Details are in the git history of this file.

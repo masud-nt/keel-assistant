@@ -3,14 +3,11 @@
 ## Not in git: bring these yourself (via a password manager, not email)
 | What | Where it lives here | Needed for |
 |---|---|---|
-| **API token** | `.secrets/auth-token.txt` | Building the APK with the server built in (`npm run env`), calling the API from scripts |
-| **SurrealDB `pa_worker` password** | your memory or password manager | Only for `db:apply` (schema changes) |
+| **App signing key** | `.secrets/keel-release.p12` and `.secrets/keel-signing.json` | Building updates that people can install over the app they have. **Can't be made again.** |
+| **Maintenance token** | `.secrets/auth-token.txt` | `POST /admin/migrate` on the live server: applying the database schema |
+| **SurrealDB `pa_worker` password** | your password manager | Only if you want to connect to the database directly. The server applies its own schema. |
 
-Everything else either lives in the cloud or is recreated on the new PC:
-- Cloudflare Worker secrets
-- the SurrealDB Earth data
-- the R2 photos
-- the simulator
+Everything else either lives in the cloud or is recreated on the new PC: the server's secrets, the notes in SurrealDB Earth, the accounts in D1 and the photos in R2.
 
 ## Steps
 1. **Tools:**
@@ -19,35 +16,65 @@ Everything else either lives in the cloud or is recreated on the new PC:
 2. **Clone and install:**
    ```powershell
    git clone git@github.com:masud-nt/keel-assistant.git
-   cd personal-assistant
-   pnpm install
-   cd mobile; npm install; cd ..
    ```
-3. **Token:** create `.secrets\auth-token.txt` with the API token (no newline).
+   ```powershell
+   cd personal-assistant; pnpm install; cd mobile; npm install; cd ..
+   ```
+3. **Secrets:** put the three files from the table into `.secrets\`.
 4. **Cloudflare login, personal account only:**
    - Run `.\wr.ps1 worker login`, sign in, and tick **only** the personal account.
    - It's stored in `.wrangler-home/` (gitignored).
    - Always use `.\wr.ps1 <dir> …`, never plain `wrangler`.
-5. **Local dev values:** copy `worker\.dev.vars.example` to `worker\.dev.vars`.
-   - Keep `AUTH_TOKEN=devtoken`.
-   - Add `ALLOW_DEV_OVERRIDES=1` for evals.
-6. **Local database for tests:**
-   ```powershell
-   docker run -d --name pa-surreal -p 8000:8000 surrealdb/surrealdb:v4 start --user root --pass root memory
-   ```
-   Then `pnpm test` and `pnpm --filter worker test:repo` should both pass.
-7. **Android build on Windows (long paths):**
+5. **Local server:** see "Try it locally" in the [readme](../README.md). It uses port 8010 for SurrealDB, because 8000 is often taken.
+6. **Android build on Windows (long paths):**
    - The Android SDK's CMake 3.22.1 ships ninja 1.10.2, which fails on paths over 260 characters.
-   - Fix:
+   - Install the newer one:
      ```powershell
      & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" "cmake;4.1.2"
      ```
-     then copy `cmake\4.1.2\bin\ninja.exe` over `cmake\3.22.1\bin\ninja.exe` (keep a backup).
+     Then copy `cmake\4.1.2\bin\ninja.exe` over `cmake\3.22.1\bin\ninja.exe` (keep a backup).
    - Also make sure Windows long paths are enabled (`LongPathsEnabled=1`).
-8. **APK:** `cd mobile; npm run build:apk`. The first run needs `npx expo prebuild --platform android`.
+7. **APK:** `cd mobile; npm run build:apk`. See the [app's readme](../mobile/README.md).
+
+## The live server
+| | |
+|---|---|
+| Address | `https://pa-worker.example.workers.dev` |
+| Deploy | `.\wr.ps1 worker deploy` |
+| Accounts database (D1) | `keel-accounts`. Changes: `.\wr.ps1 worker d1 migrations apply keel-accounts --remote` |
+| Notes (SurrealDB Earth) | Changes: `POST /admin/migrate` with the maintenance token |
+| Photos (R2) | `pa-media` |
+| Secrets | `AUTH_TOKEN`, `BETTER_AUTH_SECRET`, `SURREAL_URL`, `SURREAL_USER`, `SURREAL_PASS`, later `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` |
+| Test copy | `pa-worker-staging`, with its own empty accounts database and made-up people only: `.\wr.ps1 worker deploy --env staging` |
+
+### If you forget your own password
+Everybody else gets a code from you, in **Settings → People**. This makes one for you:
+```powershell
+pnpm --filter worker owner-code
+```
+Before anyone owns the server, the same command makes the code that turns the first account into the owner's and gives it everything stored so far.
+
+### Replacing the maintenance token
+It is built into the APK of version 1, where it opened everything. Since you have an account it only opens `/admin/migrate`. Once nobody uses version 1 any more, replace it:
+```powershell
+$t=[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)); Set-Content .secrets\auth-token.txt $t -NoNewline; $t | .\wr.ps1 worker secret put AUTH_TOKEN
+```
+
+### Sign in with Google
+Not connected yet. The app shows the button by itself once the server has both secrets.
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), make an **OAuth client ID** of the type **Web application**.
+2. As authorised redirect URI, enter `https://pa-worker.example.workers.dev/api/auth/callback/google`.
+3. Store both values. Each command asks for the value:
+   ```powershell
+   .\wr.ps1 worker secret put GOOGLE_CLIENT_ID
+   ```
+   ```powershell
+   .\wr.ps1 worker secret put GOOGLE_CLIENT_SECRET
+   ```
+4. While the consent screen is in "Testing", only the addresses you list there can sign in. Publish it for everyone else.
 
 ## Where things stand
-- **Design:** `docs/superpowers/specs/2026-12-08-personal-assistant-design.md`
-- **Plans 1–3:** done and merged; see `docs/superpowers/plans/`. **Next is Plan 4:** morning brief, evening review, reminders and notifications.
-- **SurrealDB Earth test:** `docs/notes/surreal-gate.md`. Log the daily active-hours reading. After 7 days, write the verdict and stop `pa-gate-sim`.
-- **Model choice:** `docs/notes/model-eval.md` (gpt-oss-120b).
+- **Design:** `docs/design.md`
+- **Model choice:** `docs/notes/model-eval.md`
+- **SurrealDB Earth:** `docs/notes/surreal-gate.md`
+- **Next:** a mail service for reset emails, then a store release.
