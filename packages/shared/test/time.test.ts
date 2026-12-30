@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addDays, dayDiff, localNow, upcomingDays, weekdayOf, zoneFor } from "../src/index";
+import { addDays, dayDiff, localNow, weekdayOf, zoneFor } from "../src/index";
 
 const dhaka = zoneFor("Asia/Dhaka");
 
@@ -29,9 +29,6 @@ describe("day maths", () => {
   });
   it("names the weekday", () => {
     expect(weekdayOf("2026-12-30")).toBe("Wednesday");
-  });
-  it("lists the days after today", () => {
-    expect(upcomingDays("2026-12-08", 2)).toEqual(["Wednesday 2026-12-09", "Thursday 2026-12-10"]);
   });
   it("gives the wall clock in a zone", () => {
     expect(localNow("Asia/Dhaka", new Date("2026-12-08T17:30:00Z"))).toEqual({

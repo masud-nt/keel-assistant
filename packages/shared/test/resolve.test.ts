@@ -38,6 +38,11 @@ describe("add", () => {
       ["created", "task", "Send the deck", "Startup A"],
     ]);
   });
+  it("puts a time on the day given next to it", () => {
+    const w = run([{ do: "add", kind: "event", title: "Meet Tania", day: "next monday", due: "15:00" }, { do: "add", kind: "task", title: "Call", day: "tomorrow", remind: "9am" }]);
+    expect(w.by("Meet Tania").due_at).toBe("2027-01-04T15:00:00+06:00");
+    expect(w.by("Call").remind_at).toBe("2026-12-31T09:00:00+06:00");
+  });
   it("a deadline without a time means the end of that day", () => {
     expect(run([{ do: "add", kind: "task", title: "x", due: "2026-12-31" }]).by("x").due_at).toBe("2026-12-31T23:59:00+06:00");
   });
@@ -185,5 +190,37 @@ describe("undo", () => {
     const e = entry({ title: "x", scheduled_for: "2026-12-30", priority: "low" });
     const w = undo([e], [], [{ do: "edit", id: e.id, day: "2027-01-01", priority: "high" }], (es) => es.map((x) => ({ ...x, scheduled_for: "2027-01-05" })));
     expect(w.by("x")).toMatchObject({ scheduled_for: "2027-01-05", priority: "low" });
+  });
+});
+
+describe("moving things", () => {
+  it("a new time keeps the day", () => {
+    const e = entry({ kind: "event", title: "Call", due_at: "2027-01-04T15:00:00+06:00" });
+    expect(run([{ do: "edit", id: e.id, due: "16:00" }], [e]).by("Call").due_at).toBe("2027-01-04T16:00:00+06:00");
+    const t = entry({ title: "Deck", scheduled_for: "2027-01-02" });
+    expect(run([{ do: "edit", id: t.id, remind: "10:00" }], [t]).by("Deck").remind_at).toBe("2027-01-02T10:00:00+06:00");
+  });
+  it("a reminder for something late rings today", () => {
+    const t = entry({ title: "Invoice", scheduled_for: "2026-12-20" });
+    expect(run([{ do: "edit", id: t.id, remind: "16:00" }], [t]).by("Invoice").remind_at).toBe("2026-12-30T16:00:00+06:00");
+  });
+  it("'due saturday' moves the plan of an item that never had a deadline", () => {
+    const e = entry({ title: "Costs", scheduled_for: "2026-12-30" });
+    const w = run([{ do: "edit", id: e.id, due: "saturday" }], [e]).by("Costs");
+    expect([w.scheduled_for, w.due_at]).toEqual(["2027-01-02", undefined]);
+  });
+  it("so does a day between the plan and the deadline", () => {
+    const e = entry({ title: "Deck", scheduled_for: "2027-01-02", due_at: "2027-01-05T18:00:00+06:00" });
+    expect(run([{ do: "edit", id: e.id, due: "monday" }], [e]).by("Deck")).toMatchObject({ scheduled_for: "2027-01-04", due_at: "2027-01-05T18:00:00+06:00" });
+  });
+  it("but a time, a later day, an earlier day or no plan makes it a deadline", () => {
+    const timed = entry({ title: "a", scheduled_for: "2026-12-30" });
+    expect(run([{ do: "edit", id: timed.id, due: "saturday 17:00" }], [timed]).by("a")).toMatchObject({ scheduled_for: "2026-12-30", due_at: "2027-01-02T17:00:00+06:00" });
+    const dated = entry({ title: "b", scheduled_for: "2026-12-30", due_at: "2027-01-01T23:59:00+06:00" });
+    expect(run([{ do: "edit", id: dated.id, due: "saturday" }], [dated]).by("b")).toMatchObject({ scheduled_for: "2026-12-30", due_at: "2027-01-02T23:59:00+06:00" });
+    const sooner = entry({ title: "d", scheduled_for: "2027-01-04", due_at: "2027-01-05T18:00:00+06:00" });
+    expect(run([{ do: "edit", id: sooner.id, due: "friday" }], [sooner]).by("d").due_at).toBe("2027-01-01T23:59:00+06:00");
+    const loose = entry({ title: "c" });
+    expect(run([{ do: "edit", id: loose.id, due: "saturday" }], [loose]).by("c").due_at).toBe("2027-01-02T23:59:00+06:00");
   });
 });

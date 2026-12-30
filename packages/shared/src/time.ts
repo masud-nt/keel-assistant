@@ -107,11 +107,3 @@ export function localNow(tz: string, now: Date): LocalNow {
   const { date, time } = zone.toLocal(now);
   return { iso: `${date}T${time}:${p2(now.getUTCSeconds())}${offsetText(off)}`, weekday: weekdayOf(date), date, time };
 }
-
-/** The next `days` local days after today, e.g. ["Wednesday 2026-12-09", …]. Models need this for weekday maths. */
-export function upcomingDays(today: string, days = 14): string[] {
-  return Array.from({ length: days }, (_, i) => {
-    const day = addDays(today, i + 1);
-    return `${weekdayOf(day)} ${day}`;
-  });
-}

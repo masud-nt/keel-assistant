@@ -9,3 +9,4 @@ export * from "./actions";
 export * from "./resolve";
 export * from "./context";
 export * from "./stream";
+export * from "./when";

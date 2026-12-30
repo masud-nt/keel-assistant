@@ -3,9 +3,9 @@ import type { Block } from "./message";
 
 type Fields = {
   project?: string | null;
-  /** The local day to work on it, "2026-12-31". */
+  /** The local day to work on it: "2026-12-31", or in words, "friday". See `parseWhen`. */
   day?: string | null;
-  /** Deadline or start time, local: "2026-12-31T17:00" or just the date. */
+  /** Deadline or start time, local: "2026-12-31T17:00", "friday 17:00", or just the day. */
   due?: string | null;
   remind?: string | null;
   priority?: Priority;

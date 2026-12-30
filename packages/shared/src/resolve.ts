@@ -5,6 +5,7 @@ import type { Change, ChangeOp } from "./message";
 import { findByName, sameTitle } from "./names";
 import type { Op } from "./sync";
 import { addDays, dayDiff, type Zone } from "./time";
+import { parseWhen } from "./when";
 
 export type World = {
   entries: Iterable<Entry>;
@@ -35,18 +36,6 @@ export const canonicalKind = (kind: string | undefined): string => {
 const STATELESS = new Set(["project", "person", "event", "idea", "note", "decision", "link", "discussion", "image", "preference"]);
 /** Kinds where the same name means the same thing, so new facts are added to the one that exists. */
 const UNIQUE = new Set(["project", "person"]);
-
-/** Reads "2026-12-31" or "2026-12-31T17:00". A trailing zone is ignored: the assistant is told to write local times. */
-export function parseWhen(value: unknown): { date: string; time?: string } | undefined {
-  if (typeof value !== "string") return undefined;
-  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(value.trim());
-  if (!m) return undefined;
-  const real = new Date(`${m[1]}T00:00:00Z`);
-  if (Number.isNaN(real.getTime()) || real.toISOString().slice(0, 10) !== m[1]) return undefined;
-  if (m[2] === undefined) return { date: m[1] };
-  if (+m[2] > 23 || +m[3] > 59) return { date: m[1] };
-  return { date: m[1], time: `${m[2].padStart(2, "0")}:${m[3]}` };
-}
 
 /** Turns the assistant's actions into changes to the user's data. Nothing is written: the caller applies the ops. */
 export function createResolver(w: World) {
@@ -105,14 +94,14 @@ export function createResolver(w: World) {
     return id;
   }
 
-  const dueIso = (v: unknown) => {
-    const p = parseWhen(v);
+  const dueIso = (v: unknown, day?: string) => {
+    const p = parseWhen(v, today, day);
     return p && w.zone.toIso(p.date, p.time ?? "23:59");
   };
 
   /** A reminder in the last day means "the next time the clock says that". Older ones are a mistake and are left out. */
-  function remindIso(v: unknown): string | undefined {
-    const p = parseWhen(v);
+  function remindIso(v: unknown, day?: string): string | undefined {
+    const p = parseWhen(v, today, day && day > today ? day : today);
     if (!p) return undefined;
     const time = p.time ?? "09:00";
     const iso = w.zone.toIso(p.date, time);
@@ -142,11 +131,11 @@ export function createResolver(w: World) {
     const set: EntrySet = { kind, title, source_message: w.cause };
     if (a.note?.trim()) set.body = a.note.trim();
     if (a.priority && a.priority !== "normal") set.priority = a.priority;
-    const day = parseWhen(a.day)?.date;
+    const day = parseWhen(a.day, today)?.date;
     if (day) set.scheduled_for = day;
-    const due = dueIso(a.due);
+    const due = dueIso(a.due, day);
     if (due) set.due_at = due;
-    const remind = remindIso(a.remind);
+    const remind = remindIso(a.remind, day ?? (due && w.zone.toLocal(due).date));
     if (remind) set.remind_at = remind;
 
     const attrs: Attrs = {};
@@ -198,12 +187,20 @@ export function createResolver(w: World) {
     if (a.status) put("status", a.status);
     if (a.priority) put("priority", a.priority === "normal" ? null : a.priority);
 
+    let day = parseWhen(a.day, today)?.date;
+    const current = dayOf(e, w.zone);
     if (a.due === null) put("due_at", null);
     else if (a.due !== undefined) {
-      const due = dueIso(a.due);
-      if (due) put("due_at", due);
+      const when = parseWhen(a.due, today);
+      // "It can wait till Saturday" moves the plan, unless that is after the deadline or before the plan.
+      const deadline = e.due_at && w.zone.toLocal(e.due_at).date;
+      const fits = when && e.scheduled_for && (!deadline || (when.date > e.scheduled_for && when.date < deadline));
+      if (when && !when.time && !day && fits) day = when.date;
+      else {
+        const due = dueIso(a.due, day ?? current);
+        if (due) put("due_at", due);
+      }
     }
-    const day = parseWhen(a.day)?.date;
     if (a.day === null) put("scheduled_for", null);
     else if (day && e.kind === "event" && e.due_at) {
       if (set.due_at === undefined) put("due_at", shift(e.due_at, dayDiff(w.zone.toLocal(e.due_at).date, day)));
@@ -217,7 +214,7 @@ export function createResolver(w: World) {
 
     if (a.remind === null) put("remind_at", null);
     else if (a.remind !== undefined) {
-      const remind = remindIso(a.remind);
+      const remind = remindIso(a.remind, day ?? (set.due_at ? w.zone.toLocal(set.due_at).date : current));
       if (remind) put("remind_at", remind);
     } else if (e.remind_at) {
       const from = dayOf(e, w.zone);

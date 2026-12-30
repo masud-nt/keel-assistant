@@ -16,6 +16,8 @@ export type SyncResponse = {
   settings: Settings;
   cursor: string | null;
   more: boolean;
+  /** Ids of changes the server refused. Sending them again won't help, so the phone lets go of them. */
+  rejected: string[];
 };
 
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
