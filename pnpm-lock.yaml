@@ -39,21 +39,6 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@24.19.4)(tsx@4.23.15)(yaml@2.9.1)
 
-  tools/gate-sim:
-    devDependencies:
-      '@cloudflare/workers-types':
-        specifier: '*'
-        version: 5.20261207.1
-      typescript:
-        specifier: ^5.8.0
-        version: 5.9.3
-      vitest:
-        specifier: ^4.1.0
-        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@7.3.8(@types/node@24.19.4)(tsx@4.23.15)(yaml@2.9.1))
-      wrangler:
-        specifier: ^4.171.1
-        version: 4.171.1(@cloudflare/workers-types@5.20261207.1)(@types/node@24.19.4)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@7.3.8(@types/node@24.19.4)(tsx@4.23.15)(yaml@2.9.1)))
-
   worker:
     dependencies:
       '@better-auth/expo':

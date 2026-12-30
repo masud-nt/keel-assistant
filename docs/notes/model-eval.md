@@ -54,7 +54,7 @@ Trying the app showed more faults: with a full day ahead, the review still put t
 - **Still wrong now and then:** a long rambling voice note, where one meeting out of several things isn't filed as its own event.
 
 ## Running it again
-See `evals/README.md`. The full set of 44 cases on Gemma costs about 770 neurons.
+See `evals/README.md`. The full set of 46 cases on Gemma costs about 810 neurons.
 
 ## Version 1's comparison (2026-12-08)
 Eight cases through the tool-calling loop: gpt-oss-120b 0.94 at 192 neurons per message, glm-4.7-flash 0.81 at 61, granite-4.0-h-micro 0.00. Details are in the git history of this file.

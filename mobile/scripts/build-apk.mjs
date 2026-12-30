@@ -87,7 +87,8 @@ function check(apk) {
     const holds = (text) => files.filter((f) => readFileSync(f).includes(text));
     if (!holds(url).length) throw new Error(`the app doesn't know ${url}`);
     if (!local && holds(LOCAL).length) throw new Error("the app still points at a server on this computer");
-    for (const name of readdirSync(secrets)) {
+    // Folders in there hold other things, like backups of notes.
+    for (const name of readdirSync(secrets, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name)) {
       const words = name.endsWith(".p12") ? [] : readFileSync(join(secrets, name), "utf8").split(/[\s"',:{}]+/).filter((w) => w.length >= 16 && !w.includes("release"));
       for (const w of words) if (holds(w).length) throw new Error(`something from .secrets/${name} is inside the app`);
     }
