@@ -35,7 +35,8 @@ export function authOptions(env: Env, hooks: AuthHooks) {
     },
     // Reset codes and the like are kept as hashes only.
     verification: { storeIdentifier: "hashed" },
-    session: { expiresIn: SESSION_DAYS * DAY, updateAge: DAY },
+    // Nothing here asks for a session that has just begun. Deleting an account does, in http/accounts.ts.
+    session: { expiresIn: SESSION_DAYS * DAY, updateAge: DAY, freshAge: 0 },
     user: {
       changeEmail: { enabled: true, updateEmailWithoutVerification: true },
       deleteUser: { enabled: true, beforeDelete: (user) => hooks.erase(user.id) },

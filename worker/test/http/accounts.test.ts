@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import type { AssistantContext, Op } from "@pa/shared";
 import { forgetSessions } from "../../src/accounts/members";
+import { codeForOwner } from "../../src/accounts/owner";
 import { createApp, type Deps } from "../../src/http/app";
 import type { Env } from "../../src/env";
 import { memoryStore } from "../helpers/memory-store";
@@ -13,8 +14,10 @@ const at = "2026-12-30T05:00:00.000Z";
 const context: AssistantContext = { now: "2026-12-30T11:00:00+06:00", tz: "Asia/Dhaka", items: [], projects: [], about: [], turns: [] };
 
 let db: ReturnType<typeof memoryStore>;
+let model = "up";
 beforeEach(async () => {
   db = memoryStore();
+  model = "up";
   await testEnv.ACCOUNTS.batch(["user", "invite", "tally", "verification", "rateLimit"].map((t) => testEnv.ACCOUNTS.prepare(`DELETE FROM "${t}"`)));
 });
 afterEach(() => vi.restoreAllMocks());
@@ -22,10 +25,14 @@ afterEach(() => vi.restoreAllMocks());
 const deps: Deps = {
   store: () => db.store,
   embed: async (_e, texts) => texts.map(() => [0.1]),
-  transcribe: async () => "hello",
+  transcribe: async () => {
+    if (model === "down") throw new Error("down");
+    return "hello";
+  },
   migrate: async () => {},
   call: () =>
     async function* () {
+      if (model === "down") throw new Error("down");
       yield { text: "Hi." };
     },
 };
@@ -61,11 +68,12 @@ const signUp = async (name: string, env?: Partial<Env>) => {
   return r.body.token as string;
 };
 const signIn = (name: string, password = PASSWORD) => call("/api/auth/sign-in/email", { body: { email: `${name}@example.com`, password } });
-const ownerCode = async () => (await call("/admin/owner-code", { token: OPS, body: {} })).body.code as string;
+/** What `pnpm --filter worker owner-code` does with the owner's Cloudflare login. */
+const ownerCode = () => codeForOwner("me", async ({ sql, values }) => (await testEnv.ACCOUNTS.prepare(sql).bind(...values).all()).results);
 /** The owner, who took over the data from before accounts existed. */
 async function owner(): Promise<string> {
   const token = await signUp("olive");
-  expect((await call("/join", { token, body: { code: await ownerCode() } })).status).toBe(200);
+  expect((await call("/join", { token, body: { code: (await ownerCode()).code } })).status).toBe(200);
   return token;
 }
 async function member(by: string, name: string): Promise<string> {
@@ -75,6 +83,10 @@ async function member(by: string, name: string): Promise<string> {
   return token;
 }
 const task = (id: string, title: string): Op => ({ t: "entry", id, set: { kind: "task", title }, at });
+/** As if someone had signed in two days ago. */
+const age = async (name: string) => {
+  await testEnv.ACCOUNTS.prepare("UPDATE session SET createdAt = ? WHERE userId = (SELECT id FROM user WHERE name = ?)").bind(new Date(Date.now() - 2 * 86_400_000).toISOString(), name).run();
+};
 const sync = (token: string, ops: Op[] = []) => call("/sync", { token, body: { cursor: null, ops } });
 const titles = async (token: string) => ((await sync(token)).body.entries as Array<{ title: string }>).map((e) => e.title);
 const chat = (token: string) => call("/chat", { token, body: { mode: "chat", text: "hi", context } });
@@ -105,6 +117,13 @@ describe("signing up and joining", () => {
     expect((await call("/join", { token: leo, body: { code: old } })).body.error).toBe("bad_code");
     expect((await call("/join", { token: leo, body: { code: "AAAA-AAAA" } })).body.error).toBe("bad_code");
     expect((await sync(leo)).status).toBe(403);
+  });
+  it("is known everywhere at once", async () => {
+    const token = await signUp("mia");
+    expect((await sync(token)).status).toBe(403);
+    // The code was used on another copy of the server, which this one hears nothing about.
+    await testEnv.ACCOUNTS.prepare("INSERT INTO member (user_id, space, joined_at) SELECT id, id, '2026-12-30T05:00:00.000Z' FROM user").run();
+    expect((await sync(token)).status).toBe(200);
   });
   it("stops people who keep guessing", async () => {
     const token = await signUp("eve");
@@ -152,6 +171,12 @@ describe("sessions", () => {
     await call("/api/auth/revoke-session", { token: first, body: { token: second } });
     expect([(await sync(second)).status, (await sync(first)).status]).toEqual([401, 200]);
   });
+  it("still lists the phones when signing in was long ago", async () => {
+    const token = await owner();
+    await age("olive");
+    const r = await call("/api/auth/list-sessions", { token });
+    expect([r.status, r.body.length]).toEqual([200, 1]);
+  });
   it("ends when it expires, and is renewed by use", async () => {
     const token = await owner();
     const expires = async () => Date.parse((await testEnv.ACCOUNTS.prepare("SELECT expiresAt FROM session WHERE token = ?").bind(token).first<string>("expiresAt"))!);
@@ -185,21 +210,50 @@ describe("whose data is whose", () => {
   it("the first owner takes over what was there before accounts, and the old key stops opening it", async () => {
     db.save("me", task("old", "From before"));
     expect(await titles(OPS)).toEqual(["From before"]);
-    const spare = await ownerCode();
+    const spare = (await ownerCode()).code;
     const olive = await owner();
     expect((await call("/me", { token: olive })).body.access).toBe("owner");
     expect(await titles(olive)).toEqual(["From before"]);
     expect((await sync(OPS)).status).toBe(401);
     // It is still good for maintenance, but can't hand the data to anyone else.
     expect((await call("/admin/migrate", { token: OPS, body: {} })).status).toBe(200);
-    expect((await call("/admin/owner-code", { token: OPS, body: {} })).status).toBe(409);
     const mia = await signUp("mia");
     expect((await call("/join", { token: mia, body: { code: spare } })).body.error).toBe("bad_code");
     expect((await call("/me", { token: mia })).body.access).toBe("none");
   });
+  it("the old key stays closed when the owner deletes their account", async () => {
+    const olive = await owner();
+    expect((await call("/api/auth/delete-user", { token: olive, body: { password: PASSWORD } })).status).toBe(200);
+    expect((await sync(OPS)).status).toBe(401);
+  });
+  it("no key gets a code for the owner over the web", async () => {
+    // The old key is in the first app. A code would be worth as much as the owner's password.
+    for (const path of ["/admin/owner-code", "/admin/owner-reset"]) expect((await call(path, { token: OPS, body: {} })).status, path).toBe(404);
+    await owner();
+    for (const path of ["/admin/owner-code", "/admin/owner-reset"]) expect((await call(path, { token: OPS, body: {} })).status, path).toBe(401);
+  });
+  it("whoever runs the server can give the owner a way back when they forget their password", async () => {
+    expect(await ownerCode()).toMatchObject({ owner: undefined, code: expect.stringMatching(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/) });
+    await owner();
+    const { owner: name, code } = await ownerCode();
+    expect(name).toBe("olive");
+    expect((await call("/api/auth/reset-password", { body: { token: code.replace("-", ""), newPassword: "another made-up one" } })).status).toBe(200);
+    expect((await signIn("olive", "another made-up one")).status).toBe(200);
+    expect((await signIn("olive")).status).toBe(401);
+  });
+  it("no answer is kept in a cache on the phone, except photos", async () => {
+    const mia = await member(await owner(), "mia");
+    const kept = async (...args: Parameters<typeof call>) => (await call(...args)).headers.get("cache-control");
+    expect(await kept("/me", { token: mia })).toBe("no-store");
+    expect(await kept("/api/auth/list-sessions", { token: mia })).toBe("no-store");
+    expect(await kept("/me", { token: "nonsense" })).toBe("no-store");
+    expect(await kept("/api/auth/sign-in/email", { body: { email: "mia@example.com", password: PASSWORD } })).toBe("no-store");
+    const up = await call("/upload", { method: "POST", token: mia, body: 1, headers: { "Content-Type": "image/jpeg" } });
+    expect(await kept(`/files/${up.body.key}`, { token: mia })).toMatch(/^private/);
+  });
   it("only maintenance reaches /admin", async () => {
     const olive = await owner();
-    for (const path of ["/admin/migrate", "/admin/owner-code"]) for (const token of [olive, undefined, "x"]) expect((await call(path, { token, body: {} })).status, path).toBe(401);
+    for (const token of [olive, undefined, "x"]) expect((await call("/admin/migrate", { token, body: {} })).status).toBe(401);
   });
 });
 
@@ -247,7 +301,60 @@ describe("people", () => {
   });
 });
 
+it("a new reset code replaces the one before", async () => {
+  const olive = await owner();
+  await member(olive, "mia");
+  const her = (await call("/people", { token: olive })).body.people[1];
+  const reset = async () => (await call(`/people/${her.id}/reset`, { token: olive, body: {} })).body.code.replace("-", "") as string;
+  const [first, second] = [await reset(), await reset()];
+  const set = (token: string) => call("/api/auth/reset-password", { body: { token, newPassword: "a brand new one" } });
+  expect((await set(first)).body.code).toBe("INVALID_TOKEN");
+  expect((await set(second)).status).toBe(200);
+});
+
 describe("the daily allowance", () => {
+  it("holds when many messages come at once", async () => {
+    const mia = await member(await owner(), "mia");
+    expect((await chat(mia)).status).toBe(200);
+    const burst = await Promise.all(Array.from({ length: 8 }, () => chat(mia)));
+    expect(burst.filter((r) => r.status === 200)).toHaveLength(2);
+  });
+  it("doesn't count what got no answer", async () => {
+    const mia = await member(await owner(), "mia");
+    model = "down";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (let i = 0; i < 5; i++) expect((await chat(mia)).body).toContain(`"e":"error"`);
+    expect((await call("/transcribe", { method: "POST", token: mia, body: 1, headers: { "Content-Type": "audio/mp4" } })).status).toBe(500);
+    model = "up";
+    expect((await call("/me", { token: mia })).body.today.used).toBe(0);
+    expect((await chat(mia)).status).toBe(200);
+  });
+  it("counts every minute of speech as a message, because it costs more than one", async () => {
+    const mia = await member(await owner(), "mia");
+    const speak = async (minutes: number) => {
+      const ctx = createExecutionContext();
+      const res = await createApp(deps).request("/transcribe", { method: "POST", headers: { Authorization: `Bearer ${mia}`, "Content-Type": "audio/mp4" }, body: new Uint8Array(minutes * 500_000 - 1) }, { ...testEnv, OWNER_ID: "me", DAILY_MESSAGES: "3" } as unknown as Env, ctx);
+      await waitOnExecutionContext(ctx);
+      return res.status;
+    };
+    const used = async () => (await call("/me", { token: mia })).body.today.used;
+    expect([await speak(1), await used()]).toEqual([200, 1]);
+    expect([await speak(2), await used()]).toEqual([200, 3]);
+    expect([await speak(1), await used()]).toEqual([429, 3]);
+  });
+  it("covers photos too", async () => {
+    const olive = await owner();
+    const mia = await member(olive, "mia");
+    const upload = (token: string, query = "") => call(`/upload${query}`, { method: "POST", token, body: 1, headers: { "Content-Type": "image/jpeg" } });
+    const { key } = (await upload(mia)).body;
+    await testEnv.ACCOUNTS.prepare("UPDATE tally SET n = 100 WHERE who LIKE 'photos:%'").run();
+    const r = await upload(mia);
+    expect([r.status, r.body.error]).toEqual([429, "daily_limit"]);
+    // The small version belongs to a photo that was counted.
+    expect((await upload(mia, `?thumb_of=${encodeURIComponent(key)}`)).status).toBe(201);
+    expect((await upload(olive)).status).toBe(201);
+    expect((await chat(mia)).status).toBe(200);
+  });
   it("limits members, not the owner, and starts again each day", async () => {
     const olive = await owner();
     const mia = await member(olive, "mia");
@@ -294,12 +401,30 @@ describe("managing an account", () => {
     expect((await sync(mia)).status).toBe(401);
     expect([...db.entries.values()].map((e) => e.title)).toEqual(["Olive's plan"]);
     expect(await testEnv.MEDIA.head(key)).toBeNull();
+    const invites = (await testEnv.ACCOUNTS.prepare("SELECT name, used_by FROM invite ORDER BY made_at").all()).results;
+    expect(invites).toEqual([{ name: "Owner", used_by: expect.any(String) }, { name: "", used_by: expect.any(String) }]);
     for (const table of ["session", "account", "member", "tally"]) {
       const rows = (await testEnv.ACCOUNTS.prepare(`SELECT * FROM ${table}`).all()).results;
       expect(JSON.stringify(rows), table).not.toContain("mia");
       expect(rows.length, table).toBeLessThanOrEqual(1);
     }
     expect((await signIn("mia")).status).toBe(401);
+  });
+  it("asks for the password, however fresh the session", async () => {
+    const mia = await member(await owner(), "mia");
+    const r = await call("/api/auth/delete-user", { token: mia, body: {} });
+    expect([r.status, r.body.code]).toEqual([400, "INVALID_PASSWORD"]);
+    expect((await sync(mia)).status).toBe(200);
+  });
+  it("without a password, it takes a session that has just begun", async () => {
+    const mia = await member(await owner(), "mia");
+    await testEnv.ACCOUNTS.prepare("UPDATE account SET providerId = 'google', password = NULL WHERE userId = (SELECT id FROM user WHERE name = 'mia')").run();
+    await age("mia");
+    const old = await call("/api/auth/delete-user", { token: mia, body: {} });
+    expect([old.status, old.body.code]).toEqual([400, "SESSION_NOT_FRESH"]);
+    await testEnv.ACCOUNTS.prepare("UPDATE session SET createdAt = ?").bind(new Date().toISOString()).run();
+    expect((await call("/api/auth/delete-user", { token: mia, body: {} })).status).toBe(200);
+    expect((await sync(mia)).status).toBe(401);
   });
   it("keeps the account when its data can't be removed", async () => {
     const olive = await owner();

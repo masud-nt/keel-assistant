@@ -1,14 +1,14 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import { createAuth, googleReady, type Auth } from "../accounts/auth";
-import { makeCode, showCode } from "../accounts/codes";
-import { block, details, forgetCounts, forgetSessions, invite, isClaimed, join, people, spaceOf, withdraw, type Session } from "../accounts/members";
+import { passwordCode } from "../accounts/codes";
+import { block, details, forgetSessions, forgetTraces, invite, join, people, proof, save, spaceOf, withdraw, type Session } from "../accounts/members";
 import type { Env } from "../env";
 import { eraseFiles } from "../media/keys";
 import { readBody, type Deps } from "./app";
-import { dailyLimit, maintenance, ownerOnly, signedIn, type App, type C } from "./auth";
+import { dailyLimit, ownerOnly, signedIn, type App, type C } from "./auth";
 
-const RESET_HOURS = 24;
+const DAY_MS = 86_400_000;
 const Code = z.object({ code: z.string().max(40) });
 const Name = z.object({ name: z.string().trim().max(80).default("") });
 const Blocked = z.object({ blocked: z.boolean() });
@@ -21,7 +21,7 @@ export function accounts(app: Hono<App>, deps: Deps): void {
       await deps.store(env).erase(space);
       await eraseFiles(env.MEDIA, space);
     }
-    await forgetCounts(env, userId, space);
+    await forgetTraces(env, userId, space);
   };
   const made = new WeakMap<object, Auth>();
   const authFor = (c: C): Auth => {
@@ -36,6 +36,16 @@ export function accounts(app: Hono<App>, deps: Deps): void {
 
   app.get("/health", (c) => c.json({ ok: true, version: 2, google: googleReady(c.env), invites: c.env.INVITE_ONLY !== "0" }));
 
+  // Whoever finds a phone unlocked shouldn't be able to delete everything on it. Without a password to ask for,
+  // signing in again has to do.
+  app.post("/api/auth/delete-user", signedIn, async (c, next) => {
+    const { password } = (await c.req.raw.clone().json().catch(() => ({}))) as { password?: unknown };
+    if (password) return next();
+    const known = await proof(c.env, c.var.session.token);
+    if (known.password) return c.json({ code: "INVALID_PASSWORD", message: "Password required" }, 400);
+    if (Date.now() - known.since > DAY_MS) return c.json({ code: "SESSION_NOT_FRESH", message: "Sign in again first" }, 400);
+    return next();
+  });
   app.all("/api/auth/*", async (c) => {
     const res = await authFor(c).handler(c.req.raw);
     if (c.req.method !== "GET") forgetSessions();
@@ -63,20 +73,11 @@ export function accounts(app: Hono<App>, deps: Deps): void {
     const { blocked } = await readBody(c, Blocked);
     return (await block(c.env, c.req.param("id"), blocked)) ? c.json({ ok: true }) : c.json({ error: "not_possible" }, 400);
   });
-  /** There are no emails yet. The owner passes this code on instead, and it works like the link in one. */
   app.post("/people/:id/reset", async (c) => {
     const id = c.req.param("id");
     if (!(await spaceOf(c.env, id))) return c.json({ error: "not_found" }, 404);
-    const code = makeCode(10);
-    const expires = new Date(Date.now() + RESET_HOURS * 3_600_000);
-    const { internalAdapter } = await authFor(c).$context;
-    await internalAdapter.createVerificationValue({ identifier: `reset-password:${code}`, value: id, expiresAt: expires });
-    return c.json({ code: showCode(code), expires: expires.toISOString() });
-  });
-
-  /** A code for the first owner. Whoever joins with it takes over the data from before accounts existed. */
-  app.post("/admin/owner-code", maintenance, async (c) => {
-    if (await isClaimed(c.env)) return c.json({ error: "already_claimed" }, 409);
-    return c.json(await invite(c.env, "Owner", { role: "owner", space: c.env.OWNER_ID }));
+    const made = await passwordCode(id);
+    await save(c.env, made.save);
+    return c.json({ code: made.code, expires: made.expires });
   });
 }

@@ -11,6 +11,7 @@
     "db:local": "docker run -d --name pa-surreal-dev -p 127.0.0.1:8010:8000 surrealdb/surrealdb:v4 start --user root --pass root memory",
     "db:apply": "tsx scripts/apply-schema.ts",
     "auth:schema": "tsx scripts/auth-schema.ts",
+    "owner-code": "tsx scripts/owner-code.ts",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
