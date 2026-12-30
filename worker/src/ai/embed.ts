@@ -1,19 +1,22 @@
 import type { Entry } from "@pa/shared";
 
-export const EMBED_MODEL = "@cf/baai/bge-base-en-v1.5";
+/** 40 times cheaper than the model version 1 used, and it reads far longer texts. */
+export const EMBED_MODEL = "@cf/google/embeddinggemma-2";
 export const EMBED_DIM = 768;
-const MAX_CHARS = 2000;
+const MAX_CHARS = 4000;
 
-export async function embedText(ai: Ai, text: string): Promise<number[]> {
-  const out = (await (ai as any).run(EMBED_MODEL, { text: [text] })) as { data?: number[][] };
-  const vec = out?.data?.[0];
-  if (!Array.isArray(vec) || vec.length !== EMBED_DIM) {
-    throw new Error(`embedding dimension mismatch: expected ${EMBED_DIM}, got ${vec?.length ?? "none"}`);
+export async function embedTexts(ai: Ai, texts: string[]): Promise<number[][]> {
+  if (!texts.length) return [];
+  const out = (await (ai as any).run(EMBED_MODEL, { input: texts, dimensions: EMBED_DIM })) as { data?: Array<number[] | { embedding?: number[] }> };
+  const vectors = (out?.data ?? []).map((d) => (Array.isArray(d) ? d : (d?.embedding ?? [])));
+  if (vectors.length !== texts.length || vectors.some((v) => v.length !== EMBED_DIM)) {
+    throw new Error(`unexpected embeddings: ${vectors.length} for ${texts.length} texts, ${vectors[0]?.length ?? 0} dimensions`);
   }
-  return vec;
+  return vectors;
 }
 
-export function entryEmbeddingText(e: Pick<Entry, "kind" | "title" | "body" | "attrs">): string {
-  const attrs = e.attrs && Object.keys(e.attrs).length ? JSON.stringify(e.attrs) : "";
-  return `${e.kind}: ${e.title}\n${e.body ?? ""}\n${attrs}`.slice(0, MAX_CHARS);
+/** What an entry means, as text: its words, without bookkeeping such as file details and repeat rules. */
+export function entryText(e: Pick<Entry, "kind" | "title" | "body" | "attrs">): string {
+  const people = Array.isArray(e.attrs?.people) ? `with ${(e.attrs.people as string[]).join(", ")}` : "";
+  return [`${e.kind}: ${e.title}`, people, e.body].filter(Boolean).join("\n").slice(0, MAX_CHARS);
 }

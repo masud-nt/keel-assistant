@@ -9,15 +9,8 @@ export class TranscribeError extends Error {
   }
 }
 
-function toBase64(bytes: ArrayBuffer): string {
-  const u8 = new Uint8Array(bytes);
-  let bin = "";
-  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
 export async function transcribeAudio(ai: Ai, bytes: ArrayBuffer): Promise<string> {
-  const out = (await (ai as any).run(WHISPER_MODEL, { audio: toBase64(bytes) })) as { text?: string };
+  const out = (await (ai as any).run(WHISPER_MODEL, { audio: Buffer.from(bytes).toString("base64") })) as { text?: string };
   const text = (out?.text ?? "").trim();
   if (!text) throw new TranscribeError();
   return text;
