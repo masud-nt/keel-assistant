@@ -22,8 +22,8 @@ const deps: Deps = {
       yield { text: output };
     },
 };
-const send = (method: string, path: string, body?: unknown) =>
-  createApp(deps, v1(deps)).request(path, { method, headers: auth, ...(body ? { body: JSON.stringify(body) } : {}) }, { ...testEnv, AUTH_TOKEN: "t", OWNER_ID: "me", ASSISTANT_MODELS: "m1", VISION_MODEL: "v1" } as unknown as Env, createExecutionContext());
+const send = (method: string, path: string, body?: unknown, headers: Record<string, string> = auth) =>
+  createApp(deps, v1(deps)).request(path, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) }, { ...testEnv, AUTH_TOKEN: "t", OWNER_ID: "me", ASSISTANT_MODELS: "m1", VISION_MODEL: "v1" } as unknown as Env, createExecutionContext());
 
 describe("the first app keeps working", () => {
   it("chats, lists the result under today, and undoes it", async () => {
@@ -38,6 +38,20 @@ describe("the first app keeps working", () => {
     expect((await (await send("PATCH", `/entries/${id}`, { status: "done" })).json()) as object).toMatchObject({ status: "done" });
     expect(((await (await send("POST", "/undo", { message_id: chat.message_id })).json()) as { reverted: number }).reverted).toBeGreaterThan(0);
     expect(db.entries.get(id)!.deleted_at).toBeTruthy();
+  });
+  it("only for the first app: nobody else has a use for it", async () => {
+    const now = new Date().toISOString();
+    const later = new Date(Date.now() + 86_400_000).toISOString();
+    const accounts = (testEnv as unknown as Env).ACCOUNTS;
+    await accounts.batch([
+      accounts.prepare(`INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt) VALUES ('mia', 'Mia', 'mia@example.com', 0, ?1, ?1)`).bind(now),
+      accounts.prepare(`INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES ('s', 'mias-session', 'mia', ?2, ?1, ?1)`).bind(now, later),
+      accounts.prepare(`INSERT INTO member (user_id, space, joined_at) VALUES ('mia', 'mia', ?1)`).bind(now),
+    ]);
+    const as = { ...auth, Authorization: "Bearer mias-session" };
+    for (const [method, path] of [["GET", "/today"], ["GET", "/messages"], ["GET", "/settings"], ["PUT", "/settings"], ["GET", "/entries/x"], ["PATCH", "/entries/x"], ["POST", "/undo"]]) expect((await send(method, path, method === "GET" ? undefined : {}, as)).status, path).toBe(404);
+    // Unlike the new way of asking, this one was never counted.
+    expect((await send("POST", "/chat", { text: "hi" }, as)).status).toBe(400);
   });
   it("queues when no model answers", async () => {
     output = "down";

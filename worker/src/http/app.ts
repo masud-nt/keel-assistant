@@ -1,14 +1,15 @@
 import { Hono } from "hono";
 import type { z } from "zod";
 import { encodeEvent, isQuestion, type ContextItem, type StreamEvent } from "@pa/shared";
-import { AUDIO_MIMES, MAX_AUDIO_BYTES, TranscribeError } from "../ai/transcribe";
+import { AUDIO_MIMES, MAX_AUDIO_BYTES, minutesOf, TranscribeError } from "../ai/transcribe";
 import { entryText } from "../ai/embed";
+import { count, photosOf } from "../accounts/members";
 import { BadCursorError, type Store } from "../db/store";
 import { answer, type CallModel } from "../engine/run";
 import type { Env } from "../env";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, newMediaKey, ownsKey, thumbKeyFor } from "../media/keys";
 import { accounts } from "./accounts";
-import { maintenance, member, withinLimit, type App, type C } from "./auth";
+import { giveBack, maintenance, member, withinLimit, type App, type C } from "./auth";
 import { ChatBody, SearchBody, SyncBody } from "./schemas";
 
 export type Deps = {
@@ -25,6 +26,8 @@ export class BadRequest extends Error {}
 /** How long a question may wait for memories found by meaning. The phone has already sent the obvious ones. */
 const LOOKUP_MS = 900;
 const EMBED_BATCH = 32;
+/** For each member. Everyone shares 10 GB. */
+const DAILY_PHOTOS = 100;
 
 export async function readBody<T>(c: C, schema: z.ZodType<T, unknown>): Promise<T> {
   let raw: unknown;
@@ -57,6 +60,11 @@ export function createApp(deps: Deps, extend?: (app: Hono<App>) => void) {
     return c.json({ error: "internal_error" }, 500);
   });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
+  // Android would keep a copy of answers otherwise, also after someone has signed out.
+  app.use("*", async (c, next) => {
+    await next();
+    if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
+  });
 
   accounts(app, deps);
 
@@ -92,7 +100,7 @@ export function createApp(deps: Deps, extend?: (app: Hono<App>) => void) {
     ]);
     if (!allowed) return c.json({ error: "daily_limit" }, 429);
     const seen = images.filter((x): x is string => !!x);
-    return stream(answer(req, { models: model ? [model] : modelsFor(c.env, seen.length > 0), call: deps.call(c.env, params), images: seen, extra }));
+    return stream(answer(req, { models: model ? [model] : modelsFor(c.env, seen.length > 0), call: deps.call(c.env, params), images: seen, extra }), () => giveBack(c));
   });
 
   app.post("/sync", async (c) => {
@@ -113,11 +121,12 @@ export function createApp(deps: Deps, extend?: (app: Hono<App>) => void) {
     const mime = mimeOf(c);
     if (!IMAGE_MIMES[mime]) return c.json({ error: "unsupported_media_type" }, 415);
     if (Number(c.req.header("Content-Length") ?? "0") > MAX_IMAGE_BYTES) return c.json({ error: "too_large" }, 413);
+    const { owner } = dev(c);
+    const thumbOf = c.req.query("thumb_of");
+    if (!thumbOf && c.var.who.limited && !(await count(c.env, photosOf(owner), DAILY_PHOTOS))) return c.json({ error: "daily_limit" }, 429);
     const bytes = await c.req.arrayBuffer();
     if (bytes.byteLength > MAX_IMAGE_BYTES) return c.json({ error: "too_large" }, 413);
     if (bytes.byteLength === 0) throw new BadRequest("empty body");
-    const { owner } = dev(c);
-    const thumbOf = c.req.query("thumb_of");
     if (thumbOf && (!ownsKey(owner, thumbOf) || !(await c.env.MEDIA.head(thumbOf)))) throw new BadRequest("invalid thumb_of");
     const key = thumbOf ? thumbKeyFor(thumbOf) : newMediaKey(owner, mime, new Date(), crypto.randomUUID());
     await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: mime } });
@@ -139,10 +148,12 @@ export function createApp(deps: Deps, extend?: (app: Hono<App>) => void) {
     const audio = await c.req.arrayBuffer();
     if (audio.byteLength > MAX_AUDIO_BYTES) return c.json({ error: "too_large" }, 413);
     if (audio.byteLength === 0) throw new BadRequest("empty body");
-    if (!(await withinLimit(c))) return c.json({ error: "daily_limit" }, 429);
+    const minutes = minutesOf(audio.byteLength);
+    if (!(await withinLimit(c, minutes))) return c.json({ error: "daily_limit" }, 429);
     try {
       return c.json({ text: await deps.transcribe(c.env, audio) });
     } catch (e) {
+      giveBack(c, minutes);
       if (e instanceof TranscribeError) return c.json({ error: "no_speech" }, 422);
       throw e;
     }
@@ -194,7 +205,8 @@ export async function loadImage(env: Env, key: string, mime: string): Promise<st
   return file ? `data:${mime};base64,${Buffer.from(await file.arrayBuffer()).toString("base64")}` : undefined;
 }
 
-function stream(events: AsyncGenerator<StreamEvent>): Response {
+/** `failed` is called when the answer ends in an error. */
+function stream(events: AsyncGenerator<StreamEvent>, failed: () => void): Response {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -204,10 +216,12 @@ function stream(events: AsyncGenerator<StreamEvent>): Response {
     async pull(controller) {
       try {
         const next = await events.next();
-        if (next.done) controller.close();
-        else controller.enqueue(encoder.encode(encodeEvent(next.value)));
+        if (next.done) return controller.close();
+        if (next.value.e === "error") failed();
+        controller.enqueue(encoder.encode(encodeEvent(next.value)));
       } catch (e) {
         console.error("stream failed", e);
+        failed();
         controller.enqueue(encoder.encode(encodeEvent({ e: "error", code: "internal" })));
         controller.close();
       }

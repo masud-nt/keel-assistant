@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Hono, Next } from "hono";
 import { z } from "zod";
 import {
   bucketise,
@@ -18,7 +18,7 @@ import { answer } from "../engine/run";
 import type { Env } from "../env";
 import { ownsKey } from "../media/keys";
 import { BadRequest, dev, fillEmbeddings, loadImage, modelsFor, readBody, type Deps } from "./app";
-import type { App } from "./auth";
+import type { App, C } from "./auth";
 import { SettingsBody } from "./schemas";
 
 const EVERYTHING = 5000;
@@ -36,9 +36,13 @@ const ChatBody = z
 export const v1 = (deps: Deps) => (app: Hono<App>) => {
   const load = (env: Env, owner: string) => deps.store(env).sync(owner, [], null, EVERYTHING);
 
+  /** These ways in skip the daily limit, and nobody who signs in needs them. */
+  const firstApp = async (c: C, next: Next) => (c.var.who.firstApp ? next() : c.json({ error: "not_found" }, 404));
+  for (const path of ["/undo", "/messages", "/today", "/entries/*", "/settings"]) app.use(path, firstApp);
+
   app.post("/chat", async (c, next) => {
     const raw = (await c.req.json().catch(() => null)) as { context?: unknown } | null;
-    if (!raw || raw.context) return next();
+    if (!raw || raw.context || !c.var.who.firstApp) return next();
     const { text, attachments } = await readBody(c, ChatBody);
     const { owner } = dev(c);
     if (attachments.some((a) => !ownsKey(owner, a.key))) throw new BadRequest("unknown attachment");
@@ -89,7 +93,7 @@ export const v1 = (deps: Deps) => (app: Hono<App>) => {
     const { message_id } = await readBody(c, z.object({ message_id: z.string().min(1) }));
     const { owner } = dev(c);
     const all = await load(c.env, owner);
-    const ops = undoOps(all.messages.find((m) => m.id === message_id)?.receipt?.changes ?? [], all.entries, new Date().toISOString());
+    const ops = undoOps(all.messages.find((m) => m.id === message_id)?.receipt?.changes ?? [], all, new Date().toISOString());
     if (ops.length) await deps.store(c.env).sync(owner, ops, null, 1);
     return c.json({ reverted: ops.length });
   });

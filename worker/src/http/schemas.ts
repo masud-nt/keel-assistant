@@ -1,14 +1,16 @@
 import { z } from "zod";
-import { ENTRY_STATUSES, ID_LENGTH, isTimeZone, PRIORITIES, type ChatRequest, type Op } from "@pa/shared";
+import { ENTRY_STATUSES, ID_LENGTH, isTimeZone, MAX_CONTEXT_ITEMS, PRIORITIES, type ChatRequest, type Op } from "@pa/shared";
 
 // Record ids are made on the phone. Ids from version 1 were made by the database, in the same shape.
 const id = z.string().regex(new RegExp(`^[a-z0-9]{1,${ID_LENGTH + 4}}$`));
 const instant = z.iso.datetime({ offset: true });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+/** A time of day, or "" for never. */
+const rhythm = z.union([clock, z.literal("")]);
 const words = (max: number) => z.string().max(max);
 
-const settings = z.object({ tz: z.string().refine(isTimeZone, "unknown timezone"), brief_time: clock, review_time: clock }).partial();
+const settings = z.object({ tz: z.string().refine(isTimeZone, "unknown timezone"), brief_time: rhythm, review_time: rhythm }).partial();
 
 const entrySet = z.object({
   kind: words(40).min(1).optional(),
@@ -36,7 +38,7 @@ export const MAX_OPS = 200;
 export const SyncBody = z.object({
   cursor: z.string().max(200).nullable().default(null),
   ops: z.array(op).max(MAX_OPS).default([]),
-  limit: z.number().int().min(1).max(1000).default(500),
+  limit: z.number().int().min(1).max(500).default(200),
 }) as unknown as z.ZodType<{ cursor: string | null; ops: Op[]; limit: number }, unknown>;
 
 const item = z.object({
@@ -55,6 +57,9 @@ const item = z.object({
   recent: z.literal(true).optional(),
 });
 
+/** What the phone sends stays well below this. More would cost everyone who shares the allowance. */
+const MAX_CONTEXT = 60_000;
+
 export const ChatBody = z
   .object({
     mode: z.enum(["chat", "brief", "plan", "steps", "catchup"]),
@@ -62,7 +67,7 @@ export const ChatBody = z
     context: z.object({
       now: instant,
       tz: words(60),
-      items: z.array(item).max(150),
+      items: z.array(item).max(MAX_CONTEXT_ITEMS),
       projects: z.array(words(200)).max(60),
       about: z.array(words(400)).max(30),
       turns: z.array(z.object({ role: z.enum(["user", "assistant"]), text: words(1000) })).max(12),
@@ -71,6 +76,7 @@ export const ChatBody = z
     }),
     photos: z.array(z.object({ key: words(200), mime: words(60) })).max(4).optional(),
   })
+  .refine((b) => JSON.stringify(b.context).length <= MAX_CONTEXT, "context too long")
   .refine((b) => b.mode !== "chat" || b.text || b.photos?.length, "text or photos required") as unknown as z.ZodType<ChatRequest, unknown>;
 
 export const SearchBody = z.object({ query: words(500).min(1), k: z.number().int().min(1).max(20).default(8) });

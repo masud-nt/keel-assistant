@@ -1,9 +1,9 @@
 import type { Context, MiddlewareHandler } from "hono";
-import { count, findSession, isClaimed, type Session } from "../accounts/members";
+import { count, findSession, isClaimed, uncount, type Session } from "../accounts/members";
 import type { Env } from "../env";
 
-/** Whose data a request works with. */
-export type Who = { space: string; limited: boolean };
+/** Whose data a request works with. `firstApp` means it came with the key built into version 1. */
+export type Who = { space: string; limited: boolean; firstApp?: true };
 export type App = { Bindings: Env; Variables: { session: Session; who: Who } };
 export type C = Context<App>;
 type Guard = MiddlewareHandler<App>;
@@ -43,7 +43,7 @@ export const member: Guard = async (c, next) => {
   if (isOps(c)) {
     // It opened everything before accounts existed, and is built into the first app. That ends when the owner joins.
     if (c.env.ALLOW_DEV_OVERRIDES !== "1" && (await isClaimed(c.env))) return unknown(c);
-    c.set("who", { space: c.env.OWNER_ID, limited: false });
+    c.set("who", { space: c.env.OWNER_ID, limited: false, firstApp: true });
     return next();
   }
   const session = await sessionOf(c);
@@ -60,19 +60,25 @@ export const dailyLimit = (env: Env): number => Number(env.DAILY_MESSAGES) || 50
 const sent = new Map<string, { day: number; n: number }>();
 
 /**
- * Counts a request to the assistant. False when this person has had their share for today.
+ * Counts a request to the assistant (or `by`, when it costs more). False when this person has had their share for today.
  * The answer only waits for this when they may be close to it.
  */
-export async function withinLimit(c: C): Promise<boolean> {
+export async function withinLimit(c: C, by = 1): Promise<boolean> {
   const { space, limited } = c.var.who;
   const limit = limited ? dailyLimit(c.env) : undefined;
   const day = Math.floor(Date.now() / 86_400_000);
-  const counted = count(c.env, space, limit).then((n) => {
-    sent.set(space, { day, n: n ?? limit! });
+  const last = sent.get(space);
+  const counted = count(c.env, space, limit, by).then((n) => {
+    const here = sent.get(space);
+    sent.set(space, { day, n: Math.max(n ?? limit!, here?.day === day ? here.n : 0) });
     return n !== undefined;
   });
-  const last = sent.get(space);
   if (limit !== undefined && !(last?.day === day && last.n < limit / 2)) return counted;
+  // Counted here as well, or many at once would all see the same number.
+  if (last) last.n += by;
   c.executionCtx.waitUntil(counted);
   return true;
 }
+
+/** What got no answer isn't counted. */
+export const giveBack = (c: C, by = 1): void => c.executionCtx.waitUntil(uncount(c.env, c.var.who.space, by));

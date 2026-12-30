@@ -104,6 +104,13 @@ describe("POST /chat", () => {
     expect((await post("/chat", { mode: "dance", text: "x", context })).res.status).toBe(400);
     expect((await req("/chat", { method: "POST", headers: auth, body: "{" })).res.status).toBe(400);
   });
+  it("refuses more than the phone ever sends, because everyone pays for it", async () => {
+    const huge = { ...context, items: Array.from({ length: 100 }, (_, i) => ({ id: `e${i}`, group: "related", kind: "note", title: "n", note: "x".repeat(1000) })) };
+    expect((await post("/chat", { mode: "chat", text: "hi", context: huge })).res.status).toBe(400);
+    const speech = (size: number) => req("/transcribe", { method: "POST", headers: { ...auth, "Content-Type": "audio/mp4" }, body: new Uint8Array(size) });
+    expect((await speech(5_000_000)).res.status).toBe(200);
+    expect((await speech(7_000_000)).res.status).toBe(413);
+  });
   it("other jobs need no text", async () => {
     output = "A calm day.";
     expect(await events((await post("/chat", { mode: "brief", text: "", context })).res)).toMatchObject([{ e: "text", d: "A calm day." }, { e: "done" }]);
@@ -131,6 +138,11 @@ describe("POST /sync", () => {
     expect(res.status).toBe(200);
     await settle();
     expect(embedded).toEqual([]);
+  });
+  it("lets someone turn the morning brief off", async () => {
+    const off: Op = { t: "settings", set: { brief_time: "" }, at };
+    const { res } = await post("/sync", { cursor: null, ops: [off] });
+    expect([res.status, ((await res.json()) as { settings: object }).settings]).toEqual([200, expect.objectContaining({ brief_time: "" })]);
   });
   it("refuses malformed changes", async () => {
     for (const ops of [[{ t: "bomb" }], [{ ...task, id: "UPPER" }], [{ ...task, set: { due_at: "tomorrow" } }], [{ t: "settings", set: { tz: "Mars/Base" }, at }], Array(201).fill(task)]) {
