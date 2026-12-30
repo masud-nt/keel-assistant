@@ -18,12 +18,13 @@ import { answer } from "../engine/run";
 import type { Env } from "../env";
 import { ownsKey } from "../media/keys";
 import { BadRequest, dev, fillEmbeddings, loadImage, modelsFor, readBody, type Deps } from "./app";
+import type { App } from "./auth";
 import { SettingsBody } from "./schemas";
 
 const EVERYTHING = 5000;
 const newId = () => idFromBytes(crypto.getRandomValues(new Uint8Array(20)));
 
-const Attachment = z.object({ key: z.string().min(1), thumb_key: z.string().optional(), mime: z.string().min(1) }).passthrough();
+const Attachment = z.looseObject({ key: z.string().min(1), thumb_key: z.string().optional(), mime: z.string().min(1) });
 const ChatBody = z
   .object({ text: z.string().max(8000).default(""), attachments: z.array(Attachment).max(4).default([]) })
   .refine((b) => b.text.trim() || b.attachments.length, "text or attachments required");
@@ -32,7 +33,7 @@ const ChatBody = z
  * The first app's endpoints, on top of the new data layer, so a phone that hasn't been updated keeps working.
  * Delete this file (and its line in index.ts) once version 2 is on the phone.
  */
-export const v1 = (deps: Deps) => (app: Hono<{ Bindings: Env }>) => {
+export const v1 = (deps: Deps) => (app: Hono<App>) => {
   const load = (env: Env, owner: string) => deps.store(env).sync(owner, [], null, EVERYTHING);
 
   app.post("/chat", async (c, next) => {

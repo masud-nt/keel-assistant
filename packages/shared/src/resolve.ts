@@ -264,7 +264,7 @@ export function createResolver(w: World) {
       kind: now.kind,
       title: now.title,
       project: projectName(before.id),
-      before: previous(before, set),
+      before: valuesBefore(before, set),
       after: set,
       ...(moved.length ? { links: moved } : {}),
     });
@@ -343,7 +343,7 @@ export function resolveActions(actions: Iterable<Action>, w: World): { ops: Op[]
 }
 
 /** The values a change is about to replace. */
-function previous(e: Entry, set: EntrySet): EntrySet {
+export function valuesBefore(e: Entry, set: EntrySet): EntrySet {
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(set)) {
     if (k === "attrs") out.attrs = Object.fromEntries(Object.keys(set.attrs!).map((a) => [a, e.attrs?.[a] ?? null]));

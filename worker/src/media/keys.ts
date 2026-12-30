@@ -17,3 +17,13 @@ export function ownsKey(owner: string, key: string): boolean {
   if (!key.startsWith(`${owner}/`)) return false;
   return key.split("/").every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }
+
+/** Removes every file someone has stored. */
+export async function eraseFiles(media: R2Bucket, owner: string): Promise<void> {
+  for (;;) {
+    // Always the first page: what it listed is gone when it comes round again.
+    const { objects, truncated } = await media.list({ prefix: `${owner}/` });
+    if (objects.length) await media.delete(objects.map((o) => o.key));
+    if (!truncated) return;
+  }
+}

@@ -6,7 +6,7 @@ export type Hit = { entry: Entry; score: number };
 type Doc = { title: string[]; tags: string[]; body: string[] };
 
 /** Attribute keys that are bookkeeping, not words the user would search for. */
-const PRIVATE_ATTRS = new Set(["file", "done_at", "completions", "repeat", "color", "steps", "focus"]);
+const PRIVATE_ATTRS = new Set(["file", "done_at", "completions", "repeat", "color", "steps", "focus", "hue"]);
 
 /** Words that say nothing about what a sentence is about. */
 const STOP = new Set(

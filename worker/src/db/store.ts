@@ -13,6 +13,8 @@ export type Store = {
   nearest(owner: string, vector: number[], k: number): Promise<Near[]>;
   /** Forgets every embedding, so they are made again (after changing the embedding model). */
   resetEmbeddings(owner: string): Promise<void>;
+  /** Removes everything someone has stored, for good. */
+  erase(owner: string): Promise<void>;
 };
 
 type Row = Record<string, any>;
@@ -142,12 +144,12 @@ export function createStore(db: Db): Store {
 
     async nearest(owner, vector, k) {
       const n = Math.max(1, Math.min(20, Math.floor(k)));
-      // The index doesn't know about owners or deletions, so ask it for more than needed and filter.
+      // The conditions apply while the index is searched, so other people's entries don't use up the places.
       const [rows] = await db.query<[Row[]]>(
         `SELECT record::id(id) AS id, kind, title, body, due_at, scheduled_for,
-           (->(link WHERE relation = "part_of" AND deleted_at = NONE)->entry.title)[0] AS project,
+           (->(link WHERE relation = "part_of" AND deleted_at = NONE)->(entry WHERE owner = $owner).title)[0] AS project,
            vector::distance::knn() AS distance
-         FROM entry WHERE embedding <|${n * 8},100|> $vector AND owner = $owner AND deleted_at = NONE ORDER BY distance LIMIT ${n};`,
+         FROM entry WHERE embedding <|${n},100|> $vector AND owner = $owner AND deleted_at = NONE ORDER BY distance LIMIT ${n};`,
         { owner, vector },
       );
       return rows.map(({ distance, ...r }) => ({ ...(compact(r) as Near), score: 1 - Number(distance) }));
@@ -155,6 +157,11 @@ export function createStore(db: Db): Store {
 
     async resetEmbeddings(owner) {
       await db.query(`UPDATE entry SET embedding = NONE WHERE owner = $owner AND embedding != NONE RETURN NONE;`, { owner });
+    },
+
+    async erase(owner) {
+      const everything = ["revision", "link", "message", "kind", "settings", "entry"].map((table) => `DELETE ${table} WHERE owner = $owner RETURN NONE`);
+      await db.query(transaction(everything), { owner });
     },
   };
 }

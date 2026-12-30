@@ -39,6 +39,10 @@ export function memoryStore() {
     async resetEmbeddings(owner) {
       for (const e of entries.values()) if (e.owner === owner) delete e.embedding;
     },
+    async erase(owner) {
+      for (const m of [entries, links, messages]) for (const [id, x] of m) if (x.owner === owner) m.delete(id);
+      settings.delete(owner);
+    },
   };
   return { store, entries, links, messages, settings, save };
 }

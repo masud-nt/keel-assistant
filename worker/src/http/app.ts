@@ -1,4 +1,4 @@
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import type { z } from "zod";
 import { encodeEvent, isQuestion, type ContextItem, type StreamEvent } from "@pa/shared";
 import { AUDIO_MIMES, MAX_AUDIO_BYTES, TranscribeError } from "../ai/transcribe";
@@ -7,7 +7,8 @@ import { BadCursorError, type Store } from "../db/store";
 import { answer, type CallModel } from "../engine/run";
 import type { Env } from "../env";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, newMediaKey, ownsKey, thumbKeyFor } from "../media/keys";
-import { bearerAuth } from "./auth";
+import { accounts } from "./accounts";
+import { maintenance, member, withinLimit, type App, type C } from "./auth";
 import { ChatBody, SearchBody, SyncBody } from "./schemas";
 
 export type Deps = {
@@ -19,14 +20,13 @@ export type Deps = {
   migrate(env: Env): Promise<void>;
 };
 
-type C = Context<{ Bindings: Env }>;
 export class BadRequest extends Error {}
 
 /** How long a question may wait for memories found by meaning. The phone has already sent the obvious ones. */
 const LOOKUP_MS = 900;
 const EMBED_BATCH = 32;
 
-export async function readBody<T>(c: C, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> {
+export async function readBody<T>(c: C, schema: z.ZodType<T, unknown>): Promise<T> {
   let raw: unknown;
   try {
     raw = await c.req.json();
@@ -38,17 +38,18 @@ export async function readBody<T>(c: C, schema: z.ZodType<T, z.ZodTypeDef, unkno
   return r.data;
 }
 
-/** Overrides for the evals. They only work when ALLOW_DEV_OVERRIDES is set, which production never does. */
+/** Whose data it is, and overrides for the evals. Those only work when ALLOW_DEV_OVERRIDES is set, which production never does. */
 export function dev(c: C): { owner: string; model?: string; params?: Record<string, unknown> } {
-  if (c.env.ALLOW_DEV_OVERRIDES !== "1") return { owner: c.env.OWNER_ID };
+  const owner = c.var.who.space;
+  if (c.env.ALLOW_DEV_OVERRIDES !== "1") return { owner };
   const params = c.req.header("X-Params");
-  return { owner: c.req.header("X-Owner") || c.env.OWNER_ID, model: c.req.header("X-Model") || undefined, params: params ? JSON.parse(params) : undefined };
+  return { owner: c.req.header("X-Owner") || owner, model: c.req.header("X-Model") || undefined, params: params ? JSON.parse(params) : undefined };
 }
 
 const mimeOf = (c: C) => (c.req.header("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
 
-export function createApp(deps: Deps, extend?: (app: Hono<{ Bindings: Env }>) => void) {
-  const app = new Hono<{ Bindings: Env }>();
+export function createApp(deps: Deps, extend?: (app: Hono<App>) => void) {
+  const app = new Hono<App>();
 
   app.onError((err, c) => {
     if (err instanceof BadRequest || err instanceof BadCursorError) return c.json({ error: err.message }, 400);
@@ -57,8 +58,24 @@ export function createApp(deps: Deps, extend?: (app: Hono<{ Bindings: Env }>) =>
   });
   app.notFound((c) => c.json({ error: "not_found" }, 404));
 
-  app.get("/health", (c) => c.json({ ok: true, version: 2 }));
-  app.use("*", bearerAuth);
+  accounts(app, deps);
+
+  /**
+   * Applies the bundled schema with the Worker's own database login. Running it again is safe.
+   * `?reembed=1` also makes the embeddings from before accounts existed again: vectors from two models don't compare.
+   */
+  app.post("/admin/migrate", maintenance, async (c) => {
+    const owner = c.env.OWNER_ID;
+    await deps.migrate(c.env);
+    if (c.req.query("reembed") === "1") {
+      await deps.store(c.env).resetEmbeddings(owner);
+      c.executionCtx.waitUntil(fillEmbeddings(deps, c.env, owner, 20));
+    }
+    return c.json({ ok: true });
+  });
+
+  // Everything from here on works with someone's data.
+  app.use("*", member);
 
   extend?.(app);
 
@@ -68,10 +85,12 @@ export function createApp(deps: Deps, extend?: (app: Hono<{ Bindings: Env }>) =>
     const photos = req.photos ?? [];
     if (photos.some((p) => !ownsKey(owner, p.key))) throw new BadRequest("unknown photo");
 
-    const [images, extra] = await Promise.all([
+    const [allowed, images, extra] = await Promise.all([
+      withinLimit(c),
       Promise.all(photos.map((p) => loadImage(c.env, p.key, p.mime))),
       req.mode === "chat" && isQuestion(req.text) ? findByMeaning(c.env, owner, req.text) : [],
     ]);
+    if (!allowed) return c.json({ error: "daily_limit" }, 429);
     const seen = images.filter((x): x is string => !!x);
     return stream(answer(req, { models: model ? [model] : modelsFor(c.env, seen.length > 0), call: deps.call(c.env, params), images: seen, extra }));
   });
@@ -120,26 +139,13 @@ export function createApp(deps: Deps, extend?: (app: Hono<{ Bindings: Env }>) =>
     const audio = await c.req.arrayBuffer();
     if (audio.byteLength > MAX_AUDIO_BYTES) return c.json({ error: "too_large" }, 413);
     if (audio.byteLength === 0) throw new BadRequest("empty body");
+    if (!(await withinLimit(c))) return c.json({ error: "daily_limit" }, 429);
     try {
       return c.json({ text: await deps.transcribe(c.env, audio) });
     } catch (e) {
       if (e instanceof TranscribeError) return c.json({ error: "no_speech" }, 422);
       throw e;
     }
-  });
-
-  /**
-   * Applies the bundled schema with the Worker's own database login. Running it again is safe.
-   * `?reembed=1` also makes every embedding again. Needed after changing the embedding model: vectors from two models don't compare.
-   */
-  app.post("/admin/migrate", async (c) => {
-    const { owner } = dev(c);
-    await deps.migrate(c.env);
-    if (c.req.query("reembed") === "1") {
-      await deps.store(c.env).resetEmbeddings(owner);
-      c.executionCtx.waitUntil(fillEmbeddings(deps, c.env, owner, 20));
-    }
-    return c.json({ ok: true });
   });
 
   async function findByMeaning(env: Env, owner: string, text: string): Promise<ContextItem[]> {

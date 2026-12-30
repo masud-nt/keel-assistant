@@ -3,7 +3,7 @@ import { ENTRY_STATUSES, ID_LENGTH, isTimeZone, PRIORITIES, type ChatRequest, ty
 
 // Record ids are made on the phone. Ids from version 1 were made by the database, in the same shape.
 const id = z.string().regex(new RegExp(`^[a-z0-9]{1,${ID_LENGTH + 4}}$`));
-const instant = z.string().datetime({ offset: true });
+const instant = z.iso.datetime({ offset: true });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const words = (max: number) => z.string().max(max);
@@ -37,7 +37,7 @@ export const SyncBody = z.object({
   cursor: z.string().max(200).nullable().default(null),
   ops: z.array(op).max(MAX_OPS).default([]),
   limit: z.number().int().min(1).max(1000).default(500),
-}) as unknown as z.ZodType<{ cursor: string | null; ops: Op[]; limit: number }, z.ZodTypeDef, unknown>;
+}) as unknown as z.ZodType<{ cursor: string | null; ops: Op[]; limit: number }, unknown>;
 
 const item = z.object({
   id,
@@ -71,7 +71,7 @@ export const ChatBody = z
     }),
     photos: z.array(z.object({ key: words(200), mime: words(60) })).max(4).optional(),
   })
-  .refine((b) => b.mode !== "chat" || b.text || b.photos?.length, "text or photos required") as unknown as z.ZodType<ChatRequest, z.ZodTypeDef, unknown>;
+  .refine((b) => b.mode !== "chat" || b.text || b.photos?.length, "text or photos required") as unknown as z.ZodType<ChatRequest, unknown>;
 
 export const SearchBody = z.object({ query: words(500).min(1), k: z.number().int().min(1).max(20).default(8) });
 export const SettingsBody = settings;

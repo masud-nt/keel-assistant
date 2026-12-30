@@ -164,4 +164,46 @@ describe("finding by meaning", () => {
     await store.sync(me, [add(a, { title: "Rafi Ahmed" })], null, 1);
     expect((await store.unembedded(me, 10)).map((e) => e.id)).toEqual([a]);
   });
+  it("finds someone's few memories among many closer ones of other people", async () => {
+    const [me, other] = [someone(), someone()];
+    const theirs = Array.from({ length: 300 }, () => newId());
+    await store.sync(other, theirs.map((id) => add(id, { kind: "note", title: "theirs" })), null, 1);
+    await store.setEmbeddings(other, theirs.map((id, i) => ({ id, embedding: vec(5).map((x, k) => x + (k === i ? 0.01 : 0)) })));
+    const [a, b] = [newId(), newId()];
+    await store.sync(me, [add(a, { kind: "note", title: "mine" }), add(b, { kind: "note", title: "also mine" })], null, 1);
+    await store.setEmbeddings(me, [{ id: a, embedding: vec(6) }, { id: b, embedding: vec(7) }]);
+    expect((await store.nearest(me, vec(5), 2)).map((h) => h.title).sort()).toEqual(["also mine", "mine"]);
+  });
+  it("never names a project that belongs to someone else", async () => {
+    const [me, other] = [someone(), someone()];
+    const [a, p] = [newId(), newId()];
+    await store.sync(other, [add(p, { kind: "project", title: "Their secret" })], null, 1);
+    await store.sync(me, [add(a, { kind: "note", title: "mine" }), { t: "link", id: newId(), from: a, to: p, relation: "part_of", at }], null, 1).catch(() => {});
+    await store.setEmbeddings(me, [{ id: a, embedding: vec(9) }]);
+    expect(JSON.stringify(await store.nearest(me, vec(9), 1))).not.toContain("secret");
+  });
+});
+
+describe("removing someone", () => {
+  it("removes all their data and nobody else's", async () => {
+    const [me, other] = [someone(), someone()];
+    for (const who of [me, other]) {
+      const [a, p] = [newId(), newId()];
+      await store.sync(who, [add(a, { kind: "task", title: "first" }), add(p, { kind: "project", title: "P" }), { t: "link", id: newId(), from: a, to: p, relation: "part_of", at }], null, 1);
+      await store.sync(who, [add(a, { title: "second" })], null, 1);
+    }
+    const count = async (who: string) => {
+      const tables = ["entry", "link", "message", "revision", "settings", "kind"];
+      const rows = await Promise.all(tables.map((t) => db.query<[Array<{ n: number }>]>(`SELECT count() AS n FROM ${t} WHERE owner = $who GROUP ALL;`, { who })));
+      return Object.fromEntries(tables.map((t, i) => [t, rows[i][0][0]?.n ?? 0]));
+    };
+    const before = await count(other);
+    expect(before).toMatchObject({ entry: 2, link: 1 });
+    expect(before.revision).toBeGreaterThan(0);
+    await store.erase(me);
+    expect(Object.values(await count(me)).every((n) => n === 0)).toBe(true);
+    expect(await count(other)).toEqual(before);
+    // Nobody is left with nothing to remove twice.
+    await store.erase(me);
+  });
 });
