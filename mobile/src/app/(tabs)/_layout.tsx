@@ -1,17 +1,22 @@
-import { Tabs } from "expo-router";
-import { Text } from "react-native";
-import { colors } from "../../ui/theme";
-
-const tabIcon =
-  (glyph: string) =>
-  ({ focused }: { focused: boolean }) => <Text style={{ fontSize: 20, opacity: focused ? 1 : 0.5 }}>{glyph}</Text>;
+import { useEffect } from "react";
+import { Tabs } from "expo-router/js-tabs";
+import { useData } from "../../core/context";
+import { useColors } from "../../theme/theme";
+import { Dock } from "../../ui/Dock";
+import { showToast } from "../../ui/overlay";
 
 export default function TabsLayout() {
+  const c = useColors();
+  const refused = useData((s) => s.refused);
+  useEffect(() => {
+    if (refused) showToast("A change couldn't be saved, so it was taken back");
+  }, [refused]);
   return (
-    <Tabs screenOptions={{ tabBarActiveTintColor: colors.accent, headerTitleStyle: { fontWeight: "700" } }}>
-      <Tabs.Screen name="index" options={{ title: "Chat", tabBarIcon: tabIcon("💬") }} />
-      <Tabs.Screen name="today" options={{ title: "Today", tabBarIcon: tabIcon("✅") }} />
-      <Tabs.Screen name="settings" options={{ title: "Settings", tabBarIcon: tabIcon("⚙️") }} />
+    <Tabs tabBar={(props) => <Dock {...props} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.paper }, freezeOnBlur: true, animation: "fade" }}>
+      <Tabs.Screen name="index" />
+      <Tabs.Screen name="plan" />
+      <Tabs.Screen name="projects" />
+      <Tabs.Screen name="library" />
     </Tabs>
   );
 }
