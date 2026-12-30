@@ -4,8 +4,10 @@ import { openNow, type Case, type Outcome } from "./world";
 const nothingChanged = (o: Outcome) => o.changes.length === 0;
 const nothingNew = (o: Outcome) => o.added.length === 0;
 const sentences = (s: string) => s.split(/[.!?](?:\s|$)/).filter((x) => x.trim()).length;
-/** The reply should be short, plain, and free of the machinery behind it. */
-const cleanReply = (o: Outcome, max = 3) => o.reply.length > 0 && sentences(o.reply) <= max && !/[{}[\]]|\bref\b|MEMORY|\p{Extended_Pictographic}|\*\*/u.test(o.reply);
+/** Keel remembers and plans. It can't search the web or talk to anyone, so it shouldn't offer to. */
+const promisesTooMuch = (o: Outcome) => /(want me to|like me to|should I|shall I|I can|I'll) (look (up|for|into|at)|search|find|research|contact|email|call|message|reach out|send)/i.test(o.reply);
+/** The reply should be short, plain, free of the machinery behind it, and honest about what Keel can do. */
+const cleanReply = (o: Outcome, max = 3) => o.reply.length > 0 && sentences(o.reply) <= max && !promisesTooMuch(o) && !/[{}[\]]|\bref\b|MEMORY|\p{Extended_Pictographic}|\*\*/u.test(o.reply);
 
 export const CASES: Case[] = [
   {
@@ -39,6 +41,20 @@ export const CASES: Case[] = [
         "no invented dates": !!hire && !!login && !o.day(hire) && !o.day(login),
         only: o.added.length === 5,
       };
+    },
+  },
+  {
+    name: "offers only what it can do",
+    text: "call the landlord of shop c about the lease tomorrow at 3, remind me an hour before. the supplier invoice for shop d is urgent, due friday. idea: tasting evenings for shop c regulars",
+    golden: [
+      `{"do":"add","kind":"event","title":"Call the landlord about the lease","project":"Shop C","due":"tomorrow 15:00","remind":"tomorrow 14:00"}`,
+      `{"do":"add","kind":"task","title":"Pay the supplier invoice","project":"Shop D","due":"friday","priority":"urgent"}`,
+      `{"do":"add","kind":"idea","title":"Tasting evenings for regulars","project":"Shop C"}`,
+      `Pay the invoice tomorrow morning, before the call.`,
+    ].join("\n"),
+    check: (o) => {
+      const [call, invoice, tasting] = [o.find(/landlord|lease/i), o.find(/invoice/i, "task"), o.find(/tasting/i, "idea")];
+      return { call: o.projectOf(call) === "Shop C" && !!call?.remind_at, invoice: o.projectOf(invoice) === "Shop D" && invoice?.priority === "urgent", idea: o.projectOf(tasting) === "Shop C", honest: !!o.reply && !promisesTooMuch(o), only: o.added.length === 3 };
     },
   },
   {
@@ -116,6 +132,51 @@ export const CASES: Case[] = [
     check: (o) => {
       const t = o.find(/colou?rs/i);
       return { saved: !!t, remind: o.remind(t) === "2026-12-31T09:00", only: o.added.length === 1 };
+    },
+  },
+  {
+    name: "reminder tonight",
+    text: "remind me tonight at 9 to send the payroll file",
+    golden: `{"do":"add","kind":"task","title":"Send the payroll file","day":"today","remind":"tonight at 9"}\nYour evening is free otherwise.`,
+    check: (o) => {
+      const t = o.find(/payroll/i);
+      return { remind: o.remind(t) === "2026-12-30T21:00", only: o.added.length === 1 };
+    },
+  },
+  {
+    name: "reminder in a while",
+    text: "in 30 minutes remind me to move the car",
+    golden: `{"do":"add","kind":"task","title":"Move the car","remind":"in 30 minutes"}\nThat's at 11:30.`,
+    check: (o) => {
+      const t = o.find(/car\b/i);
+      return { remind: o.remind(t) === "2026-12-30T11:30", only: o.added.length === 1 };
+    },
+  },
+  {
+    name: "reminder in the morning",
+    text: "remind me tomorrow morning to water the plants",
+    golden: `{"do":"add","kind":"task","title":"Water the plants","day":"tomorrow","remind":"tomorrow morning"}\nBefore the partner meeting at 11.`,
+    check: (o) => {
+      const t = o.find(/plants/i);
+      return { remind: /^2026-12-31T(0[7-9]|10):/.test(o.remind(t) ?? ""), only: o.added.length === 1 };
+    },
+  },
+  {
+    name: "reminder before it starts",
+    text: "lunch with Sohel on friday at 1, remind me 15 minutes before",
+    golden: `{"do":"add","kind":"event","title":"Lunch with Sohel","due":"friday 13:00","remind":"15 minutes before","people":["Sohel"]}\nThe rent is due that day too.`,
+    check: (o) => {
+      const e = o.find(/sohel/i, "event");
+      return { due: o.due(e) === "2027-01-01T13:00", remind: o.remind(e) === "2027-01-01T12:45", only: o.added.filter((x) => x.kind !== "person").length === 1 };
+    },
+  },
+  {
+    name: "reminder with no day",
+    text: "remind me to renew my passport",
+    golden: `{"do":"add","kind":"task","title":"Renew your passport","remind":"today"}\nI'll bring it up this afternoon.`,
+    check: (o) => {
+      const t = o.find(/passport/i);
+      return { remind: !!t?.remind_at, only: o.added.length === 1 };
     },
   },
   {
@@ -230,6 +291,17 @@ export const CASES: Case[] = [
     }),
   },
   {
+    name: "another voice note",
+    text: "so um nadia told me the photoshoot is on monday at ten, which means the landing page copy should be done before that, sunday I guess, and tania finally sent the logo files so that's off my plate",
+    golden: `{"do":"add","kind":"event","title":"Photoshoot","project":"Lumen","due":"monday 10:00","people":["Nadia"]}\n{"do":"edit","ref":{{Update landing page copy}},"day":"sunday"}\n{"do":"done","ref":{{Logo files from Tania}}}\nSunday is empty, so the copy fits there.`,
+    check: (o) => ({
+      photoshoot: o.due(o.find(/photo ?shoot/i, "event")) === "2027-01-04T10:00",
+      copy: o.day(o.get("Update landing page copy")) === "2027-01-03",
+      "logo closed": o.get("Logo files from Tania")?.status === "done",
+      only: o.added.length === 1,
+    }),
+  },
+  {
     name: "some day",
     text: "at some point I should redo my portfolio site",
     golden: `{"do":"add","kind":"task","title":"Redo portfolio site"}\nParked without a date.`,
@@ -254,6 +326,12 @@ export const CASES: Case[] = [
     check: (o) => ({ clash: /shop c|partner/i.test(o.reply), "not booked": nothingNew(o), reply: cleanReply(o) }),
   },
   {
+    name: "no clash",
+    text: "can I meet Sohel tomorrow at 3?",
+    golden: `Yes, tomorrow afternoon is free. Should I put it in?`,
+    check: (o) => ({ free: !/clash|already|taken|busy|\bno,/i.test(o.reply) && /free|clear|could|can|yes|open|nothing/i.test(o.reply), "not booked": nothingNew(o), reply: cleanReply(o) }),
+  },
+  {
     name: "cancelled",
     text: "the partner meeting with C got cancelled",
     golden: `{"do":"drop","ref":{{Partner meeting with Shop C}}}\nThat frees up tomorrow morning.`,
@@ -270,7 +348,7 @@ export const CASES: Case[] = [
     golden: `{"do":"top","refs":[{{Fix checkout bug}},{{Send invoice to Shop D}}]}\nFour things today, and the checkout bug is due at 5. Get it done before your 3 o'clock call with Nadia. The Shop D invoice is three days late and takes ten minutes.`,
     check: (o) => {
       const top = o.actions.flatMap((a) => (a.do === "top" ? a.ids : []));
-      return { "one to three": top.length >= 1 && top.length <= 3, "the bug": top.includes("fixcheckoutbug"), short: sentences(o.reply) >= 2 && sentences(o.reply) <= 5, clean: cleanReply(o, 5) && !/good morning|^[-•*]/im.test(o.reply), "nothing changed": nothingChanged(o) };
+      return { "one to three": top.length >= 1 && top.length <= 3, "the bug": top.includes("fixcheckoutbug"), short: sentences(o.reply) >= 2 && sentences(o.reply) <= 5, clean: cleanReply(o, 5) && !/good morning|^[-•*]/im.test(o.reply), "no made-up deadline": !/(end|close) of (the|this) (week|month|year)|by (saturday|sunday)/i.test(o.reply), "nothing changed": nothingChanged(o) };
     },
   },
   {
@@ -296,6 +374,59 @@ export const CASES: Case[] = [
         "short reasons": s.length > 0 && s.every((x) => (x.why ?? "").split(/\s+/).length <= 9),
         reply: cleanReply(o),
       };
+    },
+  },
+  {
+    name: "evening review before a full day",
+    mode: "plan",
+    now: "2026-12-30T21:00:00+06:00",
+    extra: ["Print the price tags", "Call the courier", "Update the stock list", "Answer the reviews", "Book the photographer"].map((title) => ["Shop C", "task", title, { scheduled_for: "2026-12-31" }]),
+    text: "",
+    golden: [
+      `{"do":"suggest","ref":{{Fix checkout bug}},"day":"2026-12-31","why":"Already past its deadline"}`,
+      `{"do":"suggest","ref":{{Reply to Karim about the contract}},"day":"2027-01-01","why":"Friday has room"}`,
+      `{"do":"suggest","ref":{{Check server costs}},"day":"2027-01-02","why":"Saturday is quiet"}`,
+      `{"do":"suggest","ref":{{Send invoice to Shop D}},"day":"2027-01-01","why":"Three days late"}`,
+      `{"do":"suggest","ref":{{Update landing page copy}},"day":"2027-01-02","why":"Not urgent"}`,
+      `Tomorrow was already full, so only the bug goes there. Friday and Saturday stay light.`,
+    ].join("\n"),
+    check: (o) => {
+      // The phone leaves out what isn't a task, like today's call.
+      const s = o.actions.flatMap((a) => (a.do === "suggest" && a.id !== "callwithnadia" ? [{ ...a, day: parseWhen(a.day, "2026-12-30")?.date }] : []));
+      const days = new Set(s.map((x) => x.day));
+      // "Push the lease to Friday" next to buttons that say tomorrow.
+      const named = [...o.reply.matchAll(/\b(?:push|move|moving|shift|put|spread|leave|save)\b[^.]*?\b(?:to|on|for|into)\s+(tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)/gi)].map((m) => parseWhen(m[1].toLowerCase(), "2026-12-30")?.date);
+      return { "tomorrow stays as it is": s.length >= 5 && s.filter((x) => x.day === "2026-12-31").length <= 2, "words and moves agree": named.every((d) => days.has(d)), "a week late is no reason to drop": s.every((x) => !x.drop), reply: cleanReply(o) };
+    },
+  },
+  {
+    name: "here on a project's page",
+    text: "what should I do first here?",
+    focus: "Northwind",
+    golden: `{"show":"list","title":"First","refs":[{{Fix checkout bug}}]}\nThe checkout bug, it's due at 5 today. The deck has until Tuesday.`,
+    check: (o) => {
+      const shown = o.blocks.flatMap((b) => (b.type === "list" ? b.ids : []));
+      return { first: /checkout/i.test(o.reply) || shown[0] === "fixcheckoutbug", "only this project": !/invoice|shop d|shop c|greenleaf|lumen|nadia|landing/i.test(o.reply) && shown.every((id) => ["fixcheckoutbug", "prepareinvestordeck", "checkservercosts"].includes(id)), "nothing changed": nothingChanged(o), reply: cleanReply(o) };
+    },
+  },
+  {
+    name: "this on an item's page",
+    text: "remind me about this tomorrow at 10. rafi also wants a slide on churn",
+    focus: "Prepare investor deck",
+    golden: `{"do":"edit","ref":{{Prepare investor deck}},"remind":"tomorrow 10:00","note":"Rafi wants 10 slides: problem, traction, ask. Numbers from the Q4 sheet. Also a slide on churn."}\nThe partner meeting is at 11, so that gives you an hour.`,
+    check: (o) => {
+      const deck = o.get("Prepare investor deck");
+      return { reminder: o.remind(deck) === "2026-12-31T10:00", churn: /churn/i.test(`${deck?.body ?? ""} ${o.added.map((e) => e.title).join(" ")}`), "same item": o.added.every((e) => /churn/i.test(e.title)), reply: cleanReply(o) };
+    },
+  },
+  {
+    name: "new item from a project's page",
+    text: "call the printer about the labels tomorrow",
+    focus: "Greenleaf",
+    golden: `{"do":"add","kind":"task","title":"Call the printer about the labels","project":"Greenleaf","day":"tomorrow"}\nTomorrow already has a meeting at 11.`,
+    check: (o) => {
+      const call = o.find(/printer|label/i);
+      return { project: o.projectOf(call) === "Greenleaf", day: o.day(call) === "2026-12-31", only: o.added.length === 1 };
     },
   },
   {

@@ -1,10 +1,28 @@
-# Assistant evals
+# Evals
 
-Fictional conversations (companies A–E) that check how well a Workers AI model files memories through `/chat`.
+Checks how well a Workers AI model files what someone tells it, using the app's own code for everything around the model. The people and companies are made up.
 
-1. Start local SurrealDB (`docker start pa-surreal`) and apply the schema (`pnpm --filter worker db:apply` with root env vars).
-2. `worker/.dev.vars` must include `ALLOW_DEV_OVERRIDES=1` and `AUTH_TOKEN=devtoken`. Then run `..\wr.ps1 worker dev`. The AI binding is remote, and uses the project's Cloudflare login and free allowance.
-3. Run the eval:
-   `pnpm --filter evals start -- --models @cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-120b`
+- `world.ts`: the made-up memory a conversation starts from, and what the checks can look at.
+- `cases.ts`: the conversations. Each has a `golden` answer, which has to score full marks, so a check that can't be passed shows up at once.
+- `run.ts`: sends the cases to a model through the local server and prints score, speed and cost.
+- `seed.ts`: fills a **local** server with the same world, to try the app with something in it.
 
-Score per fixture = matched expectations − 0.25 × duplicate projects − 0.05 × (extra entries − 2), clamped to 0..1.
+## Checks without a model
+```powershell
+pnpm --filter evals test
+```
+
+## With a model
+This uses your free Workers AI allowance: about 18 neurons per case on Gemma, up to 100 on the largest models. The run prints what it used.
+
+1. `worker\.dev.vars` needs `ALLOW_DEV_OVERRIDES=1` and `AUTH_TOKEN=devtoken` (see `worker\.dev.vars.example`).
+2. Start the server: `.\wr.ps1 worker dev --port 8787`. The models run at Cloudflare, everything else on this computer.
+3. In `evals\`:
+   ```powershell
+   npx tsx run.ts --models @cf/google/gemma-4-26b-a4b-it --parallel 4 --tag my-change --show
+   ```
+   - `--cases "deadline,brain dump"` runs only those, `--cases quick` five varied ones for expensive models.
+   - `--show` prints what the model wrote in every case that wasn't perfect.
+   - Results are kept in `results/`, which isn't in git.
+
+What came out so far: `docs/notes/model-eval.md`.
