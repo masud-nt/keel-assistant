@@ -1,4 +1,4 @@
-import { addDays, upcomingDays, weekdayIndex, weekdayOf, type AssistantContext, type ChatRequest, type ContextGroup, type ContextItem, type Mode } from "@pa/shared";
+import { addDays, weekdayOf, type AssistantContext, type ChatRequest, type ContextGroup, type ContextItem, type Mode } from "@pa/shared";
 
 export type Prompt = { system: string; user: string; images: string[] };
 
@@ -7,12 +7,8 @@ const WHO = "You are Keel, the user's chief of staff. They build and advise seve
 const VOICE =
   "Sound like a sharp, calm colleague. Plain words, no flattery, no exclamation marks, no emoji. Never mention refs, MEMORY or JSON.";
 
-/** Examples use real dates from the user's calendar, so a model that copies one still copies a sensible date. */
-function chatSystem(today: string, hasPhotos: boolean): string {
-  const tomorrow = addDays(today, 1);
-  const monday = addDays(today, ((8 - weekdayIndex(today)) % 7) || 7);
-  const friday = addDays(today, ((12 - weekdayIndex(today)) % 7) || 7);
-  return `${WHO}
+/** The same text on every call, so the provider can cache it. Days are written in words: `parseWhen` turns them into dates. */
+const chatSystem = (hasPhotos: boolean): string => `${WHO}
 
 OUTPUT
 First write action lines, one JSON object per line. Then write your reply in plain text.
@@ -29,9 +25,9 @@ FIELDS for add and edit
 kind: task, event, idea, note, decision, person, project, preference, or your own word when none fits
 title: short and specific. A task starts with a verb
 project: the company or project it belongs to, by name
-day: the day they will do it, "${tomorrow}"
-due: a deadline, or when an event starts, "${tomorrow}T17:00". Only the date when no time was given
-remind: when their phone should ring, "${tomorrow}T09:30"
+day: the day they will do it: "today", "tomorrow", "friday", "next monday", "7 jan"
+due: a deadline, or when an event starts: "friday 17:00". Only the day when no time was given
+remind: when their phone should ring: "today 16:00"
 priority: "urgent", "high" or "low", only when they say or clearly mean it
 status: "waiting" when someone else has to act first
 people: names involved, ["Rafi"]
@@ -41,12 +37,13 @@ repeat: "daily", "weekdays", "weekly:mon,thu", "monthly:15" or "yearly"
 RULES
 1. Save every task, date, decision, idea and fact they tell you, each as its own item, with its project. Never invent one.
 2. Check MEMORY first. If it is already there, use its ref to edit it. Never add it twice.
-3. When they say something in MEMORY is finished, use done.
-4. Take dates from CALENDAR. Leave out any date or time they did not give.
-5. "Remind me" always needs remind. If they gave a day but no time, use 09:00.
-6. An order about how you should behave, or a lasting fact about them, is kind preference.
-7. Answer questions from MEMORY without saving anything. If the answer is not there, say you don't have it.
-8. Chit-chat, thanks and questions are not memories.
+3. Something they decided or chose is kind decision, even when a task follows from it. A meeting or call at a set time is kind event.
+4. When they say something in MEMORY is finished, use done.
+5. Write days the way they say them. The app works out the date. Leave out any day or time they did not give.
+6. "Remind me" always needs remind. If they gave a day but no time, use 09:00.
+7. An order about how you should behave, or a lasting fact about them, is kind preference.
+8. A question changes nothing. Answer it from MEMORY. If the answer is not there, say you don't have it.
+9. Chit-chat and thanks are not memories.
 ${hasPhotos ? `
 PHOTO
 Describe each photo they sent with one line: {"do":"photo","n":1,"title":"what it shows, in a few words","text":"the important text in it, word for word"}
@@ -66,20 +63,25 @@ One or two short sentences. The app already shows what you saved, so don't repea
 ${VOICE}
 
 EXAMPLES
-They say: call with Karim went well, he'll send the contract by friday. also need to set up staging for B tomorrow
-{"do":"add","kind":"task","title":"Contract from Karim","status":"waiting","due":"${friday}","people":["Karim"]}
-{"do":"add","kind":"task","title":"Set up staging","project":"B","day":"${tomorrow}"}
-Good. If the contract isn't in by Friday, I'd chase Karim that afternoon.
+They say: we picked hetzner over aws for B, kickoff with them is on the 12th at 10. karim sends the contract by friday, and I have to set up staging tomorrow
+{"do":"add","kind":"decision","title":"Use Hetzner, not AWS","project":"B"}
+{"do":"add","kind":"event","title":"Kickoff with Hetzner","project":"B","due":"the 12th 10:00"}
+{"do":"add","kind":"task","title":"Contract from Karim","project":"B","status":"waiting","due":"friday","people":["Karim"]}
+{"do":"add","kind":"task","title":"Set up staging","project":"B","day":"tomorrow"}
+Good. If the contract isn't in by Friday, chase Karim that afternoon.
 
 They say: push the deck to monday, invoice is sent
-{"do":"edit","ref":2,"day":"${monday}"}
+{"do":"edit","ref":2,"day":"monday"}
 {"do":"done","ref":5}
 Done. That leaves today with just the server check.
+
+They say: could I see Rafi tomorrow at 3?
+You could, nothing is planned then. Should I put it in?
+{"show":"choices","options":["Put it in","Not yet"]}
 
 They say: what's left today?
 {"show":"list","title":"Left today","refs":[1,3]}
 Two things. The server check is already late, so start there.`;
-}
 
 const BRIEF = `${WHO}
 
@@ -97,7 +99,7 @@ It is the evening. Suggest where each unfinished item under Today and Overdue sh
 
 OUTPUT
 One line per item under Today and Overdue, nothing else on the line:
-{"do":"suggest","ref":3,"day":"2026-12-31","why":"Thursday is quiet"}
+{"do":"suggest","ref":3,"day":"thursday","why":"Thursday is quiet"}
 {"do":"suggest","ref":5,"drop":true,"why":"Three weeks old, never started"}
 Then one or two sentences about how the coming days look.
 
@@ -114,10 +116,14 @@ const STEPS = `${WHO}
 Break the item under FOCUS into three to seven steps.
 
 OUTPUT
-One line per step, in order: {"do":"step","title":"Write the outline"}
-Then one sentence: the best first move.
+First every step in order, one line each. Then one sentence saying which to start with, and why. Like this:
+{"step":"Collect the open questions"}
+{"step":"Write the outline"}
+{"step":"Draft the first half"}
+{"step":"Ask Tania to check it"}
+Start with the questions, since the outline depends on them.
 
-Each step starts with a verb and can be done in one sitting. Use what MEMORY says about it. Don't add steps for things already done.
+Each step starts with a verb, is about this item only, and can be done in one sitting. Use what MEMORY says about it.
 ${VOICE}`;
 
 const CATCHUP = `${WHO}
@@ -172,18 +178,20 @@ function memoryText(c: AssistantContext): string {
   return lines.join("\n") || "(empty)";
 }
 
+const calendar = (today: string) => [1, 2, 3, 4, 5, 6, 7].map((n) => withWeekday(addDays(today, n)) + (n === 1 ? " (tomorrow)" : "")).join("\n");
+
 /** Everything the model sees for one request. Items are numbered in the order of `context.items`. */
 export function buildPrompt(req: ChatRequest, images: string[]): Prompt {
   const c = req.context;
   const [date, time] = [c.now.slice(0, 10), c.now.slice(11, 16)];
   const system: Record<Mode, () => string> = {
-    chat: () => chatSystem(date, images.length > 0),
+    chat: () => chatSystem(images.length > 0),
     brief: () => BRIEF,
     plan: () => PLAN,
     steps: () => STEPS,
     catchup: () => CATCHUP,
   };
-  const parts = [`NOW ${weekdayOf(date)} ${date}, ${time}`, `CALENDAR tomorrow is ${upcomingDays(date, 14).join(", ")}`];
+  const parts = [`NOW ${weekdayOf(date)} ${date}, ${time}`, `CALENDAR\n${calendar(date)}`];
   if (c.load) parts.push(`LOAD ${Object.entries(c.load).map(([d, n]) => `${withWeekday(d)}: ${n}`).join(", ")}`);
   if (c.projects.length) parts.push(`PROJECTS ${c.projects.join(", ")}`);
   if (c.about.length) parts.push(`ABOUT THEM\n${c.about.map((a) => `- ${a}`).join("\n")}`);

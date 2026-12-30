@@ -118,3 +118,12 @@ describe("answer", () => {
     expect(m.prompts[0].system).toContain('"do":"photo"');
   });
 });
+
+describe("breaking an item down", () => {
+  it("accepts steps in any of the shapes models write them", async () => {
+    const { call } = says('{"step":"Pull the numbers"}\n{"do":"step","title":"Outline"}\n{"do":"draft","title":"Draft the ask"}\nStart with the numbers.');
+    const r = await collect(ask({ mode: "steps", text: "" }), call);
+    expect(r.actions).toEqual([{ do: "step", title: "Pull the numbers" }, { do: "step", title: "Outline" }, { do: "step", title: "Draft the ask" }]);
+    expect(r.text).toBe("Start with the numbers.");
+  });
+});

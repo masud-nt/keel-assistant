@@ -32,10 +32,10 @@ export function neurons(model: string, u: Usage): number | undefined {
 export const canSee = (model: string): boolean => !!MODELS[model]?.vision;
 
 /** Calls Workers AI and streams the answer. `params` overrides the model's own (used by the evals). */
-export function callWorkersAi(ai: Ai, opts: { firstTokenMs?: number; params?: Record<string, unknown> } = {}): CallModel {
+export function callWorkersAi(ai: Ai, opts: { /** How long to wait for the first word before the next model gets its turn. */ firstTokenMs?: number; params?: Record<string, unknown> } = {}): CallModel {
   return async function* (model, prompt, { maxTokens }) {
     const started = Date.now();
-    const limit = opts.firstTokenMs ?? 12_000;
+    const limit = opts.firstTokenMs ?? (prompt.images.length ? 15_000 : 6_000);
     const input = {
       messages: [
         { role: "system", content: prompt.system },
@@ -43,7 +43,7 @@ export function callWorkersAi(ai: Ai, opts: { firstTokenMs?: number; params?: Re
       ],
       stream: true,
       max_tokens: maxTokens,
-      temperature: 0.2,
+      temperature: 0,
       ...(MODELS[model]?.params ?? {}),
       ...opts.params,
     };

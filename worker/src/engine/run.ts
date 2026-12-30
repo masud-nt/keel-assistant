@@ -87,10 +87,17 @@ function toEvents(pieces: Piece[], refs: string[], mode: Mode): StreamEvent[] {
     else if ("html" in p) {
       if (ALLOWED[mode].has("show")) out.push({ e: "action", action: { do: "show", block: { type: "html", html: p.html } } });
     } else {
-      for (const action of readAction(p.json, refs)) if (ALLOWED[mode].has(action.do)) out.push({ e: "action", action });
+      for (const action of mode === "steps" ? readStep(p.json) : readAction(p.json, refs)) if (ALLOWED[mode].has(action.do)) out.push({ e: "action", action });
     }
   }
   return out;
+}
+
+/** Models like to put the step's own verb in "do". Whatever has a title is a step here. */
+function readStep(raw: unknown): Action[] {
+  const { step, title } = (raw ?? {}) as { step?: unknown; title?: unknown };
+  const text = [title, step].find((x): x is string => typeof x === "string" && !!x.trim());
+  return text ? [{ do: "step", title: text.trim() }] : [];
 }
 
 function errorCode(e: unknown): "quota" | "unavailable" {
