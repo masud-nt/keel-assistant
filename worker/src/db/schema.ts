@@ -64,7 +64,8 @@ DEFINE FIELD OVERWRITE processed  ON message TYPE bool DEFAULT true;
 DEFINE FIELD OVERWRITE partial    ON message TYPE option<bool>;
 DEFINE FIELD OVERWRITE model      ON message TYPE option<string>;
 DEFINE FIELD OVERWRITE created_at ON message TYPE datetime VALUE $before OR $value OR time::now() READONLY;
-DEFINE FIELD OVERWRITE updated_at ON message TYPE datetime VALUE time::now();
+-- Optional, because SurrealDB won't add a required field to a table that already has rows. The UPDATE below fills it in.
+DEFINE FIELD OVERWRITE updated_at ON message TYPE option<datetime> VALUE time::now();
 DEFINE INDEX OVERWRITE message_owner_created ON message FIELDS owner, created_at;
 DEFINE INDEX OVERWRITE message_owner_updated ON message FIELDS owner, updated_at;
 -- Messages from before updated_at existed get one, so they sync.
