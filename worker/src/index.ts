@@ -28,4 +28,5 @@ const deps: Deps = {
   },
 };
 
+export { Hasher } from "./accounts/hasher";
 export default createApp(deps, v1(deps));

@@ -6,7 +6,40 @@
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "pa-media" }],
-  "vars": { "OWNER_ID": "me", "SURREAL_NS": "main", "SURREAL_DB": "main", "SURREAL_AUTH_LEVEL": "database", "ASSISTANT_MODELS": "@cf/google/gemma-4-26b-a4b-it,@cf/meta/llama-3.3-70b-instruct-fp8-fast", "VISION_MODEL": "@cf/google/gemma-4-26b-a4b-it" },
-  "observability": { "enabled": true }
-  // Secrets (wrangler secret put): AUTH_TOKEN, SURREAL_URL, SURREAL_USER, SURREAL_PASS
+  "d1_databases": [{ "binding": "ACCOUNTS", "database_name": "keel-accounts", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  "durable_objects": { "bindings": [{ "name": "HASHER", "class_name": "Hasher" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hasher"] }],
+  "vars": {
+    "PUBLIC_URL": "https://pa-worker.example.workers.dev",
+    "INVITE_ONLY": "1",
+    // Everyone shares 10,000 neurons a day, and a message costs about 16.
+    "DAILY_MESSAGES": "60",
+    "OWNER_ID": "me",
+    "SURREAL_NS": "main",
+    "SURREAL_DB": "main",
+    "SURREAL_AUTH_LEVEL": "database",
+    "ASSISTANT_MODELS": "@cf/google/gemma-4-26b-a4b-it,@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "VISION_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+  },
+  "observability": { "enabled": true },
+  // Secrets (wrangler secret put): BETTER_AUTH_SECRET, AUTH_TOKEN, SURREAL_URL, SURREAL_USER, SURREAL_PASS.
+  // Adding GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET switches Google sign-in on.
+
+  "env": {
+    // For trying out accounts with made-up people. It has no SurrealDB login and no photo storage, so it can't reach real data.
+    "staging": {
+      "name": "pa-worker-staging",
+      "ai": { "binding": "AI" },
+      "d1_databases": [{ "binding": "ACCOUNTS", "database_name": "keel-accounts-staging", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+      "durable_objects": { "bindings": [{ "name": "HASHER", "class_name": "Hasher" }] },
+      "vars": {
+        "PUBLIC_URL": "https://pa-worker-staging.example.workers.dev",
+        "INVITE_ONLY": "1",
+        "DAILY_MESSAGES": "3",
+        "OWNER_ID": "me",
+        "ASSISTANT_MODELS": "@cf/google/gemma-4-26b-a4b-it",
+        "VISION_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+      }
+    }
+  }
 }
