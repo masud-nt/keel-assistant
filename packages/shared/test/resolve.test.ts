@@ -3,9 +3,9 @@ import { applySet, resolveActions, undoOps, type Action, type Entry, type Link, 
 import { NOW, entry, partOf, zone } from "./helpers";
 
 /** Runs actions against a small world and returns the ops, the changes and the world afterwards. */
-function run(actions: Action[], entries: Entry[] = [], links: Link[] = [], extra: { photos?: string[]; now?: Date; written?: Date } = {}) {
+function run(actions: Action[], entries: Entry[] = [], links: Link[] = [], extra: { photos?: string[]; now?: Date; written?: Date; focusId?: string } = {}) {
   let n = 0;
-  const r = resolveActions(actions, { entries, links, zone, now: extra.now ?? NOW, written: extra.written, newId: () => `new${++n}`, cause: "m1", photos: extra.photos });
+  const r = resolveActions(actions, { entries, links, zone, now: extra.now ?? NOW, written: extra.written, newId: () => `new${++n}`, cause: "m1", photos: extra.photos, focusId: extra.focusId });
   const after = play(entries, links, r.ops);
   return { ...r, ...after };
 }
@@ -42,6 +42,41 @@ describe("add", () => {
     const w = run([{ do: "add", kind: "event", title: "Meet Tania", day: "next monday", due: "15:00" }, { do: "add", kind: "task", title: "Call", day: "tomorrow", remind: "9am" }]);
     expect(w.by("Meet Tania").due_at).toBe("2027-01-04T15:00:00+06:00");
     expect(w.by("Call").remind_at).toBe("2026-12-31T09:00:00+06:00");
+  });
+  it("a time written into the day still counts", () => {
+    const w = run([
+      { do: "add", kind: "task", title: "Buy stamps", day: "tomorrow 10:00" },
+      { do: "add", kind: "event", title: "Dentist", day: "friday at 8am" },
+      { do: "add", kind: "event", title: "Board", day: "friday 9:00", due: "friday" },
+      { do: "add", kind: "task", title: "Both", day: "tomorrow 10:00", remind: "tomorrow 9:30" },
+      // The same moment twice is a deadline, and "in the morning" is no alarm.
+      { do: "add", kind: "task", title: "Submit", day: "tomorrow 14:00", due: "14:00" },
+      { do: "add", kind: "task", title: "Call", day: "tomorrow morning" },
+    ]);
+    expect(w.by("Buy stamps")).toMatchObject({ scheduled_for: "2026-12-31", remind_at: "2026-12-31T10:00:00+06:00" });
+    expect(w.by("Dentist").due_at).toBe("2027-01-01T08:00:00+06:00");
+    expect(w.by("Board").due_at).toBe("2027-01-01T09:00:00+06:00");
+    expect(w.by("Both").remind_at).toBe("2026-12-31T09:30:00+06:00");
+    expect(w.by("Submit").due_at).toBe("2026-12-31T14:00:00+06:00");
+    expect([w.by("Submit").remind_at, w.by("Call").remind_at]).toEqual([undefined, undefined]);
+    expect(w.by("Call").scheduled_for).toBe("2026-12-31");
+  });
+  it("what is added on a project's page belongs to it, unless another one is named", () => {
+    const [a, b, t] = [entry({ kind: "project", title: "A" }), entry({ kind: "project", title: "B" }), entry({ title: "x" })];
+    const adds: Action[] = [
+      { do: "add", kind: "task", title: "one" },
+      { do: "add", kind: "task", title: "two", project: "B" },
+      { do: "add", kind: "task", title: "three", project: null },
+      { do: "add", kind: "preference", title: "four" },
+      { do: "add", kind: "project", title: "five" },
+    ];
+    const on = (focusId?: string) => {
+      const w = run(adds, [a, b, t], [partOf(t, a)], { focusId });
+      return ["one", "two", "three", "four", "five"].map((title) => w.projectOf(title));
+    };
+    expect(on(a.id)).toEqual(["A", "B", undefined, undefined, undefined]);
+    expect(on(t.id)).toEqual(["A", "B", undefined, undefined, undefined]);
+    expect(on()).toEqual([undefined, "B", undefined, undefined, undefined]);
   });
   it("a deadline without a time means the end of that day", () => {
     expect(run([{ do: "add", kind: "task", title: "x", due: "2026-12-31" }]).by("x").due_at).toBe("2026-12-31T23:59:00+06:00");
@@ -189,6 +224,12 @@ describe("edit, done, drop, delete", () => {
     expect(w.by("Call")).toMatchObject({ scheduled_for: "2027-01-02", priority: "low", body: "a\nb" });
     expect(w.changes[0]).toMatchObject({ op: "rescheduled", before: { scheduled_for: "2026-12-30", body: "a" }, after: { scheduled_for: "2027-01-02", body: "a\nb" } });
   });
+  it("a time written into the day still counts when something moves", () => {
+    const [call, deck] = [entry({ kind: "event", title: "Call", due_at: "2026-12-30T15:00:00+06:00" }), entry({ title: "Deck", scheduled_for: "2026-12-30" })];
+    const w = run([{ do: "edit", id: call.id, day: "tomorrow 16:00" }, { do: "edit", id: deck.id, day: "friday 10:00" }], [call, deck]);
+    expect(w.by("Call").due_at).toBe("2026-12-31T16:00:00+06:00");
+    expect(w.by("Deck")).toMatchObject({ scheduled_for: "2027-01-01", remind_at: "2027-01-01T10:00:00+06:00" });
+  });
   it("clears a field with null", () => {
     const e = entry({ title: "x", scheduled_for: "2026-12-30", due_at: "2026-12-30T17:00:00+06:00" });
     const w = run([{ do: "edit", id: e.id, day: null, due: null }], [e]);
@@ -263,6 +304,8 @@ describe("photos", () => {
     const img = entry({ kind: "image", title: "Photo" });
     const w = run([{ do: "photo", n: 1, title: "Whiteboard", project: "B" }], [img], [], { photos: [img.id] });
     expect(w.projectOf("Whiteboard")).toBe("B");
+    const c = entry({ kind: "project", title: "C" });
+    expect(run([{ do: "photo", n: 1, title: "Whiteboard" }], [img, c], [], { photos: [img.id], focusId: c.id }).projectOf("Whiteboard")).toBe("C");
   });
 });
 

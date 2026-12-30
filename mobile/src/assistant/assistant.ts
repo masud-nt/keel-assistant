@@ -131,6 +131,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
           newId: data.newId,
           cause: message.id,
           photos: images.map((op) => op.id),
+          focusId: message.focusId,
         }));
       const model = await converse(
         { mode: "chat", text: message.content, focusId: message.focusId, photos, answering: message.id, written },

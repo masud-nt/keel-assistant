@@ -104,7 +104,7 @@ export function outcome(c: Case, events: StreamEvent[]): Outcome {
   const { entries: before, links: linksBefore } = baseWorld(c.extra);
   const actions = events.flatMap((e) => (e.e === "action" ? [e.action] : []));
   let n = 0;
-  const { ops, changes } = resolveActions(actions, { entries: before, links: linksBefore, zone, now: new Date(c.now ?? NOW), newId: () => `new${n++}`, cause: "m" });
+  const { ops, changes } = resolveActions(actions, { entries: before, links: linksBefore, zone, now: new Date(c.now ?? NOW), newId: () => `new${n++}`, cause: "m", focusId: c.focus && slug(c.focus) });
   const entries = new Map(before.map((e) => [e.id, e]));
   const links = new Map(linksBefore.map((l) => [l.id, l]));
   for (const op of ops) {

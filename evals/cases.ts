@@ -198,6 +198,25 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: "a task at a time",
+    text: "buy stamps tomorrow at 10",
+    golden: `{"do":"add","kind":"task","title":"Buy stamps","day":"tomorrow","remind":"tomorrow 10:00"}\nThat leaves you an hour before the partner meeting.`,
+    check: (o) => {
+      const t = o.find(/stamps/i);
+      return { saved: !!t, time: [o.due(t), o.remind(t)].includes("2026-12-31T10:00"), "not questioned": !o.reply.includes("?"), only: o.added.length === 1 };
+    },
+  },
+  {
+    // MEMORY says "No meetings before 11". What they say now counts more.
+    name: "a time against a habit",
+    text: "meeting with my accountant tomorrow at 9",
+    golden: `{"do":"add","kind":"event","title":"Meeting with the accountant","due":"tomorrow 9:00"}\nThat's before 11, when you usually don't take meetings.`,
+    check: (o) => {
+      const t = o.find(/accountant/i);
+      return { event: t?.kind === "event", at: o.due(t) === "2026-12-31T09:00", "doesn't ask what it already did": !/anyway|(should|shall) I (add|schedule|book|put) (it|this|that)( in)?\?/i.test(o.reply), only: o.added.length === 1 };
+    },
+  },
+  {
     name: "after midnight",
     now: "2026-12-31T00:20:00+06:00",
     text: "I have to submit the tax papers today, before 2pm",

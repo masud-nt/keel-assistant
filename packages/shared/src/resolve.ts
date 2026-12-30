@@ -6,7 +6,7 @@ import { findByName, sameNameInShort, sameTitle } from "./names";
 import type { Op } from "./sync";
 import { cut } from "./text";
 import { addDays, dayDiff, type Zone } from "./time";
-import { parseWhen } from "./when";
+import { namesTime, parseWhen } from "./when";
 
 export type World = {
   entries: Iterable<Entry>;
@@ -20,6 +20,8 @@ export type World = {
   cause: string;
   /** Image entries sent with the message, in order. */
   photos?: string[];
+  /** The item or project whose page the message was written on. */
+  focusId?: string;
 };
 
 type AddAction = Extract<Action, { do: "add" }>;
@@ -66,6 +68,10 @@ export function createResolver(w: World) {
     return link && entries.get(link.to)?.title;
   };
 
+  /** What they add on a project's page, or on the page of something in it, belongs to that project. */
+  const here = w.focusId ? entries.get(w.focusId) : undefined;
+  const home = here && !here.deleted_at ? (here.kind === "project" ? here.id : projectLink(here.id)?.to) : undefined;
+
   function write(id: string, set: EntrySet) {
     ops.push({ t: "entry", id, set, at, cause: w.cause });
     entries.set(id, applySet(entries.get(id), id, set, at));
@@ -105,6 +111,16 @@ export function createResolver(w: World) {
     const p = parseWhen(v, saidAt, day);
     return p && w.zone.toIso(p.date, p.time ?? "23:59");
   };
+
+  /** Models write a time into `day` now and then, which holds none. An event starts then, anything else rings then. */
+  function placeTime<A extends AddAction | EditAction>(a: A, kind: string): A {
+    if (!a.day || !namesTime(a.day, saidAt)) return a;
+    const day = parseWhen(a.day, saidAt)!;
+    const due = a.due ? parseWhen(a.due, saidAt, day.date) : undefined;
+    if (kind === "event") return a.due === null || due?.time ? a : { ...a, due: a.day };
+    // The same moment as the deadline says nothing new.
+    return a.remind !== undefined || (due?.date === day.date && due.time === day.time) ? a : { ...a, remind: a.day };
+  }
 
   /** `day` is the item's day, for a time without one. `due` is what "10 minutes before" counts back from. */
   function remindIso(v: unknown, day?: string, due?: string | null, repeats = false): string | undefined {
@@ -165,10 +181,11 @@ export function createResolver(w: World) {
     return time ? w.zone.toIso(today, time) : moved;
   };
 
-  function add(a: AddAction): Change | null {
-    const title = a.title?.trim();
+  function add(given: AddAction): Change | null {
+    const title = given.title?.trim();
     if (!title) return null;
-    const kind = canonicalKind(a.kind);
+    const kind = canonicalKind(given.kind);
+    const a = placeTime(given, kind);
     const day = parseWhen(a.day, saidAt)?.date;
     const due = dueIso(a.due, day);
     const own = day ?? (due && w.zone.toLocal(due).date);
@@ -184,7 +201,7 @@ export function createResolver(w: World) {
     if (twin) return edit({ ...a, do: "edit", id: twin.id, title: undefined, kind: undefined });
 
     // The project goes first, so the receipt reads "created project, then its task".
-    const project = a.project && kind !== "project" ? projectFor(a.project) : undefined;
+    const project = kind === "project" ? undefined : a.project ? projectFor(a.project) : a.project === undefined && kind !== "preference" ? home : undefined;
     const set: EntrySet = { kind, title, source_message: w.cause };
     if (a.note?.trim()) set.body = a.note.trim();
     if (a.priority && a.priority !== "normal") set.priority = a.priority;
@@ -237,9 +254,10 @@ export function createResolver(w: World) {
     return findByName(name, live("project"), true)?.id === mine;
   }
 
-  function edit(a: EditAction): Change | null {
-    const e = entries.get(a.id);
+  function edit(given: EditAction): Change | null {
+    const e = entries.get(given.id);
     if (!e || e.deleted_at) return null;
+    const a = placeTime(given, given.kind ? canonicalKind(given.kind) : e.kind);
     const set: EntrySet = {};
     const put = <K extends "title" | "kind" | "status" | "priority" | "due_at" | "remind_at" | "scheduled_for" | "body">(k: K, v: EntrySet[K]) => {
       if ((v ?? null) !== (e[k] ?? null)) set[k] = v;
@@ -394,7 +412,7 @@ export function createResolver(w: World) {
       const about = (created.length ? created : edited)
         .filter((id) => !["project", "person"].includes(entries.get(id)!.kind))
         .slice(0, 5);
-      const project = photoProject && !about.length ? projectFor(photoProject) : undefined;
+      const project = about.length ? undefined : photoProject ? projectFor(photoProject) : home;
       for (const id of w.photos ?? []) {
         const e = entries.get(id);
         if (!e) continue;

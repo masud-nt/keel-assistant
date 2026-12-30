@@ -48,6 +48,12 @@ describe("sending a message", () => {
     expect([...t.data.get().entries.values()].filter((e) => !e.deleted_at).map((e) => [e.title, e.status])).toEqual([["Deck", "open"]]);
     expect(t.data.get().messages.get(reply.id)?.receipt?.undone).toBe(true);
   });
+  it("files what is added on a project's page under that project", async () => {
+    const t = setup([{ e: "action", action: { do: "add", kind: "task", title: "Call the printer", day: "tomorrow" } }, done]);
+    t.data.apply([{ t: "entry", id: "lumen", set: { kind: "project", title: "Lumen" }, at: AT }]);
+    await t.assistant.send({ text: "call the printer tomorrow", focusId: "lumen" });
+    expect(t.messages()[1].receipt?.changes).toMatchObject([{ op: "created", title: "Call the printer", project: "Lumen" }]);
+  });
   it("shows what is happening while the answer arrives", async () => {
     const t = setup([{ e: "action", action: { do: "done", id: "deck" } }, { e: "text", d: "Ni" }, { e: "text", d: "ce." }, done]);
     const seen: string[] = [];

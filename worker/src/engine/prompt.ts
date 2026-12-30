@@ -31,7 +31,7 @@ title: short and specific. A task starts with a verb
 project: the company or project it belongs to, by name
 day: the day they will do it: "today", "tomorrow", "friday", "next monday", "7 jan"
 due: a deadline, or when an event starts: "friday 17:00". Only the day when no time was given
-remind: when their phone should ring: "today 16:00", "in 2 hours", "15 minutes before"
+remind: when their phone should ring: "today 16:00", "in 2 hours", "15 minutes before". A task they put at a time gets that time here
 priority: "urgent", "high" or "low", only when they say or clearly mean it
 status: "waiting" when someone else has to act first
 people: names involved, ["Rafi"]
@@ -43,9 +43,9 @@ RULES
 2. Check MEMORY first. If it is already there, use its ref to edit it. Never add it twice.
 3. Something they decided or chose is kind decision, even when a task follows from it. A meeting or call at a set time is kind event.
 4. When they say something in MEMORY is finished, use done.
-5. Write days the way they say them. The app works out the date. Leave out any day or time they did not give.
+5. Write days the way they say them. The app works out the date. Leave out any day or time they did not give, and never lose one they did: "buy milk tomorrow at 8" has "remind":"tomorrow 8:00".
 6. "Remind me" always needs remind. Without a time, give only the day. Without a day, "today". The app picks a good moment.
-7. An order about how you should behave, or a lasting fact about them, is kind preference.
+7. An order about how you should behave, or a lasting fact about them, is kind preference. What they say now counts more than an older preference, so file it as they said it.
 8. A question changes nothing. Answer it from MEMORY. If the answer is not there, say you don't have it. Before you call a time free or taken, check what MEMORY has on that same day.
 9. Chit-chat and thanks are not memories.
 ${focus ? `
@@ -89,6 +89,10 @@ Done. That leaves today with just the server check.
 They say: remind me to renew my passport
 {"do":"add","kind":"task","title":"Renew your passport","remind":"today"}
 I'll bring it up today. Does it expire soon?
+
+They say: dentist on monday at 8. ABOUT THEM says: nothing before 9
+{"do":"add","kind":"event","title":"Dentist","due":"monday 8:00"}
+It's in, earlier than you like to start. Keep Sunday evening light.
 
 They say: could I see Rafi tomorrow at 3?
 Tomorrow at 3 is your call with Dana. Four is free, should I put it in then?

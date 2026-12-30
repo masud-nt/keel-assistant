@@ -24,6 +24,9 @@ const RANGE = /\b(\d{1,2})((?::\d{2})?) ?([ap]m)?(?: ?[-\u2013] ?| to | until | 
 const DAYS_OF_MONTH = new RegExp(`\\b${NTH}(?: ?[-\\u2013] ?| to )${NTH} (?=(?:of )?${MONTH})`);
 const HOUR = new RegExp(`\\b(?:at|by|before|around|about|until|till|from) (\\d{1,2})(?: ?o'?clock)?\\b(?! ?(?:of\\b|${MONTH}))`);
 
+/** Whether the words name a time on the clock. "Tomorrow morning" doesn't. */
+export const namesTime = (text: string, now: string): boolean => !!parseWhen(text.toLowerCase().replace(PART, " "), now)?.time;
+
 const pad = (n: number) => String(n).padStart(2, "0");
 /** The date, or undefined when the calendar has no such day. */
 function dateOf(y: number, m: number, d: number): string | undefined {
