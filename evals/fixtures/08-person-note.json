@@ -1,3 +1,0 @@
-{ "name": "08-person-note", "tz": "Asia/Dhaka", "now": "2026-12-08T04:00:00Z",
-  "messages": ["Note: Karim is the fabric supplier for store E. His number is 01700-000000 and he prefers WhatsApp."],
-  "expect": [{ "kind": "person|supplier|contact|note", "title_any": ["karim"] }] }

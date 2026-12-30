@@ -5,8 +5,16 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "start": "tsx run-eval.ts"
+    "start": "tsx run.ts"
   },
-  "dependencies": { "@pa/shared": "workspace:*" },
-  "devDependencies": { "tsx": "^4.20.0", "typescript": "^5.8.0", "vitest": "^4.1.0", "@types/node": "^24" }
+  "dependencies": {
+    "@pa/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0",
+    "vitest": "^4.1.0",
+    "@types/node": "^24",
+    "@cloudflare/workers-types": "*"
+  }
 }
