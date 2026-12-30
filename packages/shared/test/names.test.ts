@@ -23,6 +23,13 @@ describe("findByName", () => {
     expect(found("")).toBeUndefined();
     expect(found("???")).toBeUndefined();
   });
+  it("when strict, a name that says more than a known one is something else", () => {
+    const known = [{ title: "Shop C" }, { title: "Home renovation" }];
+    expect(findByName("Coffee shop C", known, true)).toBeUndefined();
+    expect(findByName("Coffee shop C", known)?.title).toBe("Shop C");
+    expect(findByName("renovation", known, true)?.title).toBe("Home renovation");
+    expect(findByName("C", known, true)?.title).toBe("Shop C");
+  });
   it("does not match a single letter inside another word", () => {
     expect(findByName("C", [{ title: "Acme" }])).toBeUndefined();
   });

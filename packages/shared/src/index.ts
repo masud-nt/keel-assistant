@@ -1,6 +1,7 @@
 export * from "./entry";
 export * from "./message";
 export * from "./sync";
+export * from "./text";
 export * from "./time";
 export * from "./logic";
 export * from "./names";

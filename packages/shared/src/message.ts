@@ -22,6 +22,8 @@ export type Change = {
   after?: EntrySet;
   links?: Array<Link & { was: "added" | "removed" }>;
   details?: Record<string, unknown>;
+  /** What couldn't be read as a day or time, word for word, so nobody counts on it: {remind: "when she lands"}. */
+  unread?: Partial<Record<"day" | "due" | "remind", string>>;
 };
 
 /** Native pieces of UI the assistant can draw in the conversation. */
@@ -49,4 +51,8 @@ export type Message = {
   updated_at?: string;
 };
 
+/** "" turns the brief or the review off. Left out, it comes at the usual time. */
 export type Settings = { tz: string; brief_time?: string; review_time?: string };
+
+/** When the day begins and ends for someone. */
+export const rhythmOf = (s: Settings): { brief: string; review: string } => ({ brief: s.brief_time ?? "08:00", review: s.review_time ?? "21:00" });

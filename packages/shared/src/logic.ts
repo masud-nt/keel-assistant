@@ -1,4 +1,4 @@
-import type { Entry, EntrySet, Priority } from "./entry";
+import { applySet, type Entry, type EntrySet, type Priority } from "./entry";
 import { addDays, dayDiff, weekdayIndex, type Zone } from "./time";
 
 /** Kinds that are containers or files, never something to do. */
@@ -16,9 +16,13 @@ export function isActionable(e: Entry): boolean {
   return e.kind === "task" || e.status !== undefined || isDated(e);
 }
 
+/** The day an item is planned for. An event has none next to its start: that is when it happens. */
+const planOf = (e: Entry): string | undefined => (e.kind === "event" && e.due_at ? undefined : e.scheduled_for);
+
 /** The local day an item belongs to: the planned day, else the deadline, else the reminder. */
 export function dayOf(e: Entry, zone: Zone): string | undefined {
-  if (e.scheduled_for) return e.scheduled_for;
+  const plan = planOf(e);
+  if (plan) return plan;
   const at = e.due_at ?? e.remind_at;
   return at ? zone.toLocal(at).date : undefined;
 }
@@ -28,7 +32,7 @@ export function timeOf(e: Entry, zone: Zone): string | undefined {
   const at = e.due_at ?? e.remind_at;
   if (!at) return undefined;
   const local = zone.toLocal(at);
-  if (local.time === "23:59" || (e.scheduled_for && e.scheduled_for !== local.date)) return undefined;
+  if (local.time === "23:59" || (planOf(e) ?? local.date) !== local.date) return undefined;
   return local.time;
 }
 
@@ -83,17 +87,21 @@ export function bucketise(entries: Iterable<Entry>, today: string, zone: Zone): 
 
 // ---- Repeats --------------------------------------------------------------------------------------------------
 
-export type Repeat = { every: "day" | "week" | "month" | "year"; days?: number[]; dom?: number };
+export type Repeat = { every: "day" | "week" | "month" | "year"; days?: number[]; dom?: number; month?: number };
 
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-/** Reads "daily", "weekdays", "weekly", "weekly:mon,thu", "monthly", "monthly:15" and "yearly". */
+/** Reads "daily", "weekdays", "weekly", "weekly:mon,thu", "monthly", "monthly:15", "yearly" and "yearly:12-25". */
 export function parseRepeat(rule: unknown): Repeat | null {
   if (typeof rule !== "string") return null;
   const [name, arg] = rule.trim().toLowerCase().split(":");
   if (name === "daily") return { every: "day" };
   if (name === "weekdays") return { every: "week", days: [1, 2, 3, 4, 5] };
-  if (name === "yearly") return { every: "year" };
+  if (name === "yearly") {
+    if (!arg) return { every: "year" };
+    const [month, dom] = arg.split("-").map(Number);
+    return month >= 1 && month <= 12 && dom >= 1 && dom <= 31 ? { every: "year", month, dom } : null;
+  }
   if (name === "weekly") {
     if (!arg) return { every: "week" };
     const days = arg.split(",").map((d) => DAY_NAMES.indexOf(d.trim().slice(0, 3)));
@@ -108,12 +116,14 @@ export function parseRepeat(rule: unknown): Repeat | null {
   return null;
 }
 
+const p2 = (n: number) => String(n).padStart(2, "0");
+
 /** Pins a rule to the weekday or date it starts on. */
 export function canonicalRepeat(rule: unknown, day: string): string | undefined {
   const r = parseRepeat(rule);
   if (!r) return undefined;
   if (r.every === "day") return "daily";
-  if (r.every === "year") return "yearly";
+  if (r.every === "year") return `yearly:${r.month ? `${p2(r.month)}-${p2(r.dom!)}` : day.slice(5)}`;
   if (r.every === "month") return `monthly:${r.dom ?? Number(day.slice(8))}`;
   const days = r.days ?? [weekdayIndex(day)];
   return days.join() === "1,2,3,4,5" ? "weekdays" : `weekly:${days.map((d) => DAY_NAMES[d]).join(",")}`;
@@ -121,7 +131,7 @@ export function canonicalRepeat(rule: unknown, day: string): string | undefined 
 
 const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 const makeDay = (y: number, m: number, d: number) =>
-  `${y}-${String(m).padStart(2, "0")}-${String(Math.min(d, daysInMonth(y, m))).padStart(2, "0")}`;
+  `${y}-${p2(m)}-${p2(Math.min(d, daysInMonth(y, m)))}`;
 
 /** The first day strictly after `after` on which the rule falls. Undefined for an unreadable rule. */
 export function nextOccurrence(rule: string, after: string): string | undefined {
@@ -129,7 +139,11 @@ export function nextOccurrence(rule: string, after: string): string | undefined 
   if (!r) return undefined;
   const [y, m, d] = after.split("-").map(Number);
   if (r.every === "day") return addDays(after, 1);
-  if (r.every === "year") return makeDay(y + 1, m, d);
+  if (r.every === "year") {
+    const [month, dom] = [r.month ?? m, r.dom ?? d];
+    const sameYear = makeDay(y, month, dom);
+    return sameYear > after ? sameYear : makeDay(y + 1, month, dom);
+  }
   if (r.every === "month") {
     const dom = r.dom ?? d;
     const sameMonth = makeDay(y, m, dom);
@@ -151,20 +165,67 @@ function shiftDays(iso: string, days: number, zone: Zone): string {
   return zone.toIso(addDays(date, days), time);
 }
 
+type Turn = { rule: string; day: string };
+
+/** Which of its turns a repeating item is on. Undefined for one that doesn't repeat. */
+function turnOf(e: Entry, zone: Zone, today: string): Turn | undefined {
+  const due = e.due_at && zone.toLocal(e.due_at).date;
+  const day = dayOf(e, zone) ?? today;
+  const rule = canonicalRepeat(e.attrs?.repeat, due ?? day);
+  if (!rule) return undefined;
+  // A rule runs on the deadline or on the planned day. When the plan was moved, the deadline still says which turn this was.
+  const falls = (d: string) => nextOccurrence(rule, addDays(d, -1)) === d;
+  return { rule, day: due && (falls(due) || !falls(day)) ? due : day };
+}
+
+/** The dates a repeating item has when its turn is on another day. */
+function datesOn(e: Entry, zone: Zone, turn: Turn, day: string): EntrySet {
+  const shift = dayDiff(turn.day, day);
+  const set: EntrySet = {};
+  if (e.due_at) set.due_at = shiftDays(e.due_at, shift, zone);
+  if (e.remind_at) set.remind_at = shiftDays(e.remind_at, shift, zone);
+  if (planOf(e) || (!e.due_at && !e.remind_at)) set.scheduled_for = day;
+  return set;
+}
+
 /** What ticking an item changes: a one-off is finished, a repeating one moves to its next day. */
 export function completionPatch(e: Entry, zone: Zone, now: Date): EntrySet {
   const attrs = { ...e.attrs };
   const today = zone.toLocal(now).date;
-  const base = dayOf(e, zone) ?? today;
-  const rule = canonicalRepeat(attrs.repeat, base);
-  const next = rule && nextOccurrence(rule, base > today ? base : today);
+  const turn = turnOf(e, zone, today);
+  const next = turn && nextOccurrence(turn.rule, turn.day > today ? turn.day : today);
   if (!next) return { status: "done", attrs: { ...attrs, done_at: now.toISOString() } };
-
   const past = Array.isArray(attrs.completions) ? (attrs.completions as unknown[]) : [];
-  const patch: EntrySet = { attrs: { ...attrs, completions: [...past, now.toISOString()].slice(-MAX_COMPLETIONS) } };
-  const shift = dayDiff(base, next);
-  if (e.due_at) patch.due_at = shiftDays(e.due_at, shift, zone);
-  if (e.remind_at) patch.remind_at = shiftDays(e.remind_at, shift, zone);
-  if (e.scheduled_for || (!e.due_at && !e.remind_at)) patch.scheduled_for = next;
-  return patch;
+  return { ...datesOn(e, zone, turn, next), attrs: { ...attrs, completions: [...past, now.toISOString()].slice(-MAX_COMPLETIONS) } };
+}
+
+/**
+ * A repeating item on each of its days from today to `until`, and on at least `least` of them. Missed turns are left out:
+ * whoever didn't tick yesterday's still wants to hear about today's. Something that doesn't repeat comes back as it is.
+ */
+export function nextTurns(e: Entry, zone: Zone, now: Date, until: string, least: number): Entry[] {
+  const today = zone.toLocal(now).date;
+  const turn = turnOf(e, zone, today);
+  if (!turn) return [e];
+  const out: Entry[] = [];
+  const own = dayOf(e, zone) ?? today;
+  if (own >= today) out.push(e);
+  let day = turn.day >= today ? turn.day : addDays(today, -1);
+  for (;;) {
+    const next = nextOccurrence(turn.rule, day);
+    if (!next || (next > until && out.length >= least)) return out;
+    out.push(applySet(e, e.id, datesOn(e, zone, turn, next), e.updated_at));
+    day = next;
+  }
+}
+
+/** What moves a repeating event on once its day is over. Nobody ticks those off. */
+export function rollForward(e: Entry, zone: Zone, now: Date): EntrySet | undefined {
+  if (e.kind !== "event" || e.deleted_at || isClosed(e)) return undefined;
+  const today = zone.toLocal(now).date;
+  const day = dayOf(e, zone);
+  if (!day || day >= today) return undefined;
+  const turn = turnOf(e, zone, today);
+  const next = turn && nextOccurrence(turn.rule, addDays(today, -1));
+  return next ? datesOn(e, zone, turn, next) : undefined;
 }

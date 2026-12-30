@@ -1,6 +1,7 @@
 import type { Entry, Link, Priority } from "./entry";
 import { bucketise, dayOf, doneAt, isActionable, isClosed, timeOf } from "./logic";
 import { search } from "./search";
+import { cut } from "./text";
 import { addDays, dayDiff, localNow, type Zone } from "./time";
 
 /** What the assistant is asked to do. */
@@ -53,7 +54,13 @@ const TURN_CHARS = 400;
 const NOTE_CHARS = 240;
 const FOCUS_NOTE_CHARS = 2000;
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+/** The most the server takes, and as much as a model reads quickly. */
+export const MAX_CONTEXT_ITEMS = 150;
+export const MAX_CONTEXT_CHARS = 24_000;
+/** What goes first when there is more than that. */
+const EXPENDABLE: ContextGroup[] = ["done", "someday", "upcoming", "waiting", "overdue", "today", "related"];
+
+const clip = (s: string, n: number) => (s.length > n ? `${cut(s, n)}…` : s);
 
 export type ContextInput = {
   mode: Mode;
@@ -100,9 +107,9 @@ export function buildContext(p: ContextInput): AssistantContext {
       if (noteChars && e.body && !known.note) known.note = clip(e.body, noteChars);
       return;
     }
-    const it: ContextItem = { id: e.id, group, kind: e.kind, title: clip(e.title, 140) };
+    const it: ContextItem = { id: e.id, group, kind: clip(e.kind, 30), title: clip(e.title, 140) };
     const project = projectOf.get(e.id);
-    if (project) it.project = project.title;
+    if (project) it.project = clip(project.title, 60);
     if (group !== "done") {
       const day = dayOf(e, zone);
       if (day) it.when = [day, timeOf(e, zone)].filter(Boolean).join(" ");
@@ -112,8 +119,9 @@ export function buildContext(p: ContextInput): AssistantContext {
       }
     }
     if (e.priority && e.priority !== "normal") it.priority = e.priority;
-    if (typeof e.attrs?.repeat === "string") it.repeat = e.attrs.repeat;
-    if (Array.isArray(e.attrs?.people) && e.attrs.people.length) it.people = (e.attrs.people as string[]).slice(0, 5);
+    if (typeof e.attrs?.repeat === "string") it.repeat = clip(e.attrs.repeat, 40);
+    const people = Array.isArray(e.attrs?.people) ? e.attrs.people.filter((x: unknown): x is string => typeof x === "string" && !!x) : [];
+    if (people.length) it.people = people.slice(0, 5).map((x) => clip(x, 60));
     if (recent.has(e.id)) it.recent = true;
     const chars = Math.max(noteChars, it.recent ? NOTE_CHARS : 0);
     if (chars && e.body) it.note = clip(e.body, chars);
@@ -174,6 +182,7 @@ export function buildContext(p: ContextInput): AssistantContext {
     if (p.text.trim()) addRelated(p.text, LIMITS.related);
   }
   if (mode === "steps" && focus) addRelated(focus.title, 5);
+  hidden += fit(items);
 
   const context: AssistantContext = {
     now: localNow(zone.tz, p.now).iso,
@@ -194,4 +203,19 @@ export function buildContext(p: ContextInput): AssistantContext {
   }
   if (hidden) context.hidden = hidden;
   return context;
+}
+
+/** Takes the least useful items out until the rest is small enough. Returns how many open ones went. */
+function fit(items: ContextItem[]): number {
+  let size = JSON.stringify(items).length;
+  let open = 0;
+  for (const group of EXPENDABLE) {
+    for (let i = items.length - 1; i >= 0 && (items.length > MAX_CONTEXT_ITEMS || size > MAX_CONTEXT_CHARS); i--) {
+      if (items[i].group !== group || items[i].recent) continue;
+      size -= JSON.stringify(items[i]).length + 1;
+      items.splice(i, 1);
+      if (group !== "done") open++;
+    }
+  }
+  return open;
 }

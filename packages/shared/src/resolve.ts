@@ -2,8 +2,9 @@ import type { Action } from "./actions";
 import { applySet, type Attrs, type Entry, type EntrySet, type Link, type Relation } from "./entry";
 import { canonicalRepeat, completionPatch, dayOf, isClosed, nextOccurrence } from "./logic";
 import type { Change, ChangeOp } from "./message";
-import { findByName, sameTitle } from "./names";
+import { findByName, sameNameInShort, sameTitle } from "./names";
 import type { Op } from "./sync";
+import { cut } from "./text";
 import { addDays, dayDiff, type Zone } from "./time";
 import { parseWhen } from "./when";
 
@@ -12,6 +13,8 @@ export type World = {
   links: Iterable<Link>;
   zone: Zone;
   now: Date;
+  /** When the message was written, if it had to wait for its answer. "Tomorrow" counts from there. */
+  written?: Date;
   newId: () => string;
   /** Id of the message that caused the changes. */
   cause: string;
@@ -34,8 +37,10 @@ export const canonicalKind = (kind: string | undefined): string => {
 
 /** Kinds that never carry a status of their own. */
 const STATELESS = new Set(["project", "person", "event", "idea", "note", "decision", "link", "discussion", "image", "preference"]);
-/** Kinds where the same name means the same thing, so new facts are added to the one that exists. */
-const UNIQUE = new Set(["project", "person"]);
+
+const HOUR = 3_600_000;
+/** When a reminder without a time may ring. */
+const MOMENTS = ["09:00", "12:00", "15:00", "18:00", "21:00"];
 
 /** Turns the assistant's actions into changes to the user's data. Nothing is written: the caller applies the ops. */
 export function createResolver(w: World) {
@@ -45,7 +50,9 @@ export function createResolver(w: World) {
   for (const l of w.links) if (!l.deleted_at) links.set(l.id, l);
 
   const at = w.now.toISOString();
-  const today = w.zone.toLocal(w.now).date;
+  const said = w.written ?? w.now;
+  const { date: today, time: clock } = w.zone.toLocal(said);
+  const saidAt = `${today} ${clock}`;
   const ops: Op[] = [];
   const changes: Change[] = [];
   const created: string[] = [];
@@ -84,7 +91,7 @@ export function createResolver(w: World) {
 
   /** The project a name refers to, created when it is new. */
   function projectFor(name: string): string | undefined {
-    const known = findByName(name, live("project"));
+    const known = findByName(name, live("project"), true);
     if (known) return known.id;
     const title = name.trim();
     if (!title || /^(none|no project|personal|n\/?a|null|general|inbox)$/i.test(title)) return undefined;
@@ -95,35 +102,85 @@ export function createResolver(w: World) {
   }
 
   const dueIso = (v: unknown, day?: string) => {
-    const p = parseWhen(v, today, day);
+    const p = parseWhen(v, saidAt, day);
     return p && w.zone.toIso(p.date, p.time ?? "23:59");
   };
 
-  /** A reminder in the last day means "the next time the clock says that". Older ones are a mistake and are left out. */
-  function remindIso(v: unknown, day?: string): string | undefined {
-    const p = parseWhen(v, today, day && day > today ? day : today);
+  /** `day` is the item's day, for a time without one. `due` is what "10 minutes before" counts back from. */
+  function remindIso(v: unknown, day?: string, due?: string | null, repeats = false): string | undefined {
+    const read = (now: string) => parseWhen(v, now, day && day > today ? day : today);
+    // "Every day at 8" is no 8 in the evening just because this morning's has passed.
+    const ahead = before(v, due);
+    const p = ahead ?? (repeats ? read(today) : undefined) ?? read(saidAt);
     if (!p) return undefined;
-    const time = p.time ?? "09:00";
-    const iso = w.zone.toIso(p.date, time);
-    const late = w.now.getTime() - Date.parse(iso);
-    if (late < 0) return iso;
-    return late < 86_400_000 ? w.zone.toIso(addDays(p.date, 1), time) : undefined;
+    // Without a time it rings in the morning. When that has passed today, at the next good moment an hour or more away.
+    const time = p.time ?? ((p.date === today && laterToday()) || "09:00");
+    let iso = w.zone.toIso(p.date, time);
+    const late = said.getTime() - Date.parse(iso);
+    // One in the last day means "the next time the clock says that". Older ones are a mistake and are left out.
+    if (late >= 24 * HOUR) return undefined;
+    if (late >= 0 && !ahead) iso = w.zone.toIso(addDays(p.date, 1), time);
+    if (Date.parse(iso) > w.now.getTime()) return iso;
+    // Its time came while the message was waiting, or something starts sooner than that: ring right away.
+    const soon = w.zone.toLocal(w.now.getTime() + 60_000);
+    return w.zone.toIso(soon.date, soon.time);
+  }
+
+  /** "10 minutes before", "an hour before", "the day before". */
+  function before(v: unknown, due?: string | null) {
+    if (typeof v !== "string" || !due) return undefined;
+    if (/^(?:on )?the (?:same )?(?:day|morning)(?: (?:of|itself).*)?$/i.test(v.trim())) return { date: w.zone.toLocal(due).date, time: "09:00" };
+    const m = /^(.+?) (?:before|earlier|ahead|in advance)(?: .*)?$/i.exec(v.trim());
+    if (!m) return undefined;
+    const start = w.zone.toLocal(due);
+    const days = /^(?:the|a|one|1) day$/i.exec(m[1]) ? 1 : Number(/^(\d{1,2}) days$/i.exec(m[1])?.[1] ?? 0);
+    if (days) return { date: addDays(start.date, -days), time: start.time === "23:59" ? undefined : start.time };
+    // Counting forward from midnight tells how long it is.
+    const long = parseWhen(m[1], `${start.date} 00:00`);
+    if (!long?.time) return undefined;
+    const [h, min] = long.time.split(":").map(Number);
+    const { date, time } = w.zone.toLocal(Date.parse(due) - (h * 60 + min) * 60_000);
+    return { date, time };
+  }
+
+  /** The words among these that say when, but not clearly enough. */
+  function unclear(a: { day?: string | null; due?: string | null; remind?: string | null }, read: { day?: unknown; due?: unknown; remind?: unknown }): Pick<Change, "unread"> {
+    const unread = Object.fromEntries((["day", "due", "remind"] as const).flatMap((k) => (typeof a[k] === "string" && a[k].trim() && !read[k] ? [[k, a[k].trim()]] : [])));
+    return Object.keys(unread).length ? { unread } : {};
   }
 
   const shift = (iso: string, days: number) => {
     const l = w.zone.toLocal(iso);
     return w.zone.toIso(addDays(l.date, days), l.time);
   };
+  /** The next good moment today that is an hour or more away. */
+  const laterToday = () => {
+    const free = w.zone.toLocal(said.getTime() + HOUR);
+    return free.date === today ? MOMENTS.find((t) => t >= free.time) : undefined;
+  };
+  /** A reminder that moves along with its item. When its hour has passed on the new day, it rings later that day. */
+  const carry = (iso: string, days: number) => {
+    const moved = shift(iso, days);
+    const time = w.zone.toLocal(moved).date === today && Date.parse(moved) <= said.getTime() && laterToday();
+    return time ? w.zone.toIso(today, time) : moved;
+  };
 
   function add(a: AddAction): Change | null {
     const title = a.title?.trim();
     if (!title) return null;
     const kind = canonicalKind(a.kind);
-    const twin = UNIQUE.has(kind)
-      ? findByName(title, live(kind))
-      : kind === "task"
-        ? live("task").find((e) => !isClosed(e) && sameTitle(e.title, title) && sameProject(e.id, a.project))
-        : undefined;
+    const day = parseWhen(a.day, saidAt)?.date;
+    const due = dueIso(a.due, day);
+    const own = day ?? (due && w.zone.toLocal(due).date);
+    const remind = remindIso(a.remind, own, due, !!a.repeat);
+    const twin =
+      kind === "person"
+        ? findByName(title, live(kind))
+        : kind === "project"
+          ? live(kind).find((e) => sameNameInShort(e.title, title))
+          : kind === "task"
+            ? live(kind).find((e) => !isClosed(e) && sameTitle(e.title, title) && sameProject(e.id, a.project) && !clashes(e, own, due, remind))
+            : undefined;
     if (twin) return edit({ ...a, do: "edit", id: twin.id, title: undefined, kind: undefined });
 
     // The project goes first, so the receipt reads "created project, then its task".
@@ -131,12 +188,10 @@ export function createResolver(w: World) {
     const set: EntrySet = { kind, title, source_message: w.cause };
     if (a.note?.trim()) set.body = a.note.trim();
     if (a.priority && a.priority !== "normal") set.priority = a.priority;
-    const day = parseWhen(a.day, today)?.date;
-    if (day) set.scheduled_for = day;
-    const due = dueIso(a.due, day);
+    if (day && !(kind === "event" && due)) set.scheduled_for = day;
     if (due) set.due_at = due;
-    const remind = remindIso(a.remind, day ?? (due && w.zone.toLocal(due).date));
     if (remind) set.remind_at = remind;
+    const missed = unclear(a, { day, due, remind });
 
     const attrs: Attrs = {};
     if (a.people?.length) attrs.people = a.people;
@@ -151,8 +206,16 @@ export function createResolver(w: World) {
     write(id, set);
     created.push(id);
     const added = project ? link(id, project, "part_of") : undefined;
-    return note({ op: "created", entry_id: id, kind, title, project: projectName(id), ...(added ? { links: added } : {}) });
+    return note({ op: "created", entry_id: id, kind, title, project: projectName(id), ...(added ? { links: added } : {}), ...missed });
   }
+
+  /** Whether an open task with the same title is about another day or another moment. One that is late isn't: naming a new day moves it. */
+  function clashes(e: Entry, day: string | undefined, due: string | undefined, remind: string | undefined): boolean {
+    const [now, next] = [dayOf(e, w.zone), day ?? (remind && w.zone.toLocal(remind).date)];
+    if (now && now < today) return false;
+    return !!(now && next && now !== next) || !!(e.remind_at && remind && Date.parse(e.remind_at) !== Date.parse(remind)) || !!(due && timed(due) && e.due_at && timed(e.due_at) && Date.parse(due) !== Date.parse(e.due_at));
+  }
+  const timed = (iso: string) => w.zone.toLocal(iso).time !== "23:59";
 
   /** Pins the rule and lines the dates up with its first day. */
   function startRepeat(rule: string, set: EntrySet): Attrs {
@@ -162,7 +225,7 @@ export function createResolver(w: World) {
     if (!pinned) return {};
     const first = nextOccurrence(pinned, addDays(start, -1)) ?? start;
     const gap = dayDiff(start, first);
-    if (!given || set.scheduled_for) set.scheduled_for = first;
+    if (set.scheduled_for || !given) set.scheduled_for = first;
     if (gap && set.due_at) set.due_at = shift(set.due_at, gap);
     if (gap && set.remind_at) set.remind_at = shift(set.remind_at, gap);
     return { repeat: pinned };
@@ -171,7 +234,7 @@ export function createResolver(w: World) {
   function sameProject(id: string, name: string | null | undefined): boolean {
     const mine = projectLink(id)?.to;
     if (!name || !mine) return true;
-    return findByName(name, live("project"))?.id === mine;
+    return findByName(name, live("project"), true)?.id === mine;
   }
 
   function edit(a: EditAction): Change | null {
@@ -187,11 +250,13 @@ export function createResolver(w: World) {
     if (a.status) put("status", a.status);
     if (a.priority) put("priority", a.priority === "normal" ? null : a.priority);
 
-    let day = parseWhen(a.day, today)?.date;
+    let day = parseWhen(a.day, saidAt)?.date;
+    const read = { day, due: undefined as unknown, remind: undefined as unknown };
     const current = dayOf(e, w.zone);
     if (a.due === null) put("due_at", null);
     else if (a.due !== undefined) {
-      const when = parseWhen(a.due, today);
+      const when = parseWhen(a.due, saidAt);
+      read.due = when;
       // "It can wait till Saturday" moves the plan, unless that is after the deadline or before the plan.
       const deadline = e.due_at && w.zone.toLocal(e.due_at).date;
       const fits = when && e.scheduled_for && (!deadline || (when.date > e.scheduled_for && when.date < deadline));
@@ -199,6 +264,7 @@ export function createResolver(w: World) {
       else {
         const due = dueIso(a.due, day ?? current);
         if (due) put("due_at", due);
+        if (due && (set.kind ?? e.kind) === "event") put("scheduled_for", null);
       }
     }
     if (a.day === null) put("scheduled_for", null);
@@ -214,12 +280,16 @@ export function createResolver(w: World) {
 
     if (a.remind === null) put("remind_at", null);
     else if (a.remind !== undefined) {
-      const remind = remindIso(a.remind, day ?? (set.due_at ? w.zone.toLocal(set.due_at).date : current));
+      const remind = remindIso(a.remind, day ?? (set.due_at ? w.zone.toLocal(set.due_at).date : current), set.due_at ?? e.due_at, !!(a.repeat ?? e.attrs?.repeat));
+      read.remind = remind;
       if (remind) put("remind_at", remind);
     } else if (e.remind_at) {
-      const from = dayOf(e, w.zone);
-      const to = dayOf(applySet(e, e.id, set, at), w.zone);
-      if (from && to && from !== to) put("remind_at", shift(e.remind_at, dayDiff(from, to)));
+      const next = applySet(e, e.id, set, at);
+      const deadline = (x: Entry) => x.due_at && w.zone.toLocal(x.due_at).date;
+      const rings = w.zone.toLocal(e.remind_at).date;
+      // It belongs to the deadline when it rings on that day or there is no other, else to the planned day, else to itself.
+      const [from, to] = e.due_at && (deadline(e) === rings || !e.scheduled_for) ? [deadline(e), deadline(next)] : [e.scheduled_for ?? rings, next.scheduled_for];
+      if (from && to && from !== to) put("remind_at", carry(e.remind_at, dayDiff(from, to)));
     }
 
     const text = a.note?.trim();
@@ -247,16 +317,17 @@ export function createResolver(w: World) {
         if (target) moved = moved.concat(link(e.id, target, "part_of"));
       }
     }
-    if (!Object.keys(set).length && !moved.length) return null;
+    const missed = unclear(a, read);
+    if (!Object.keys(set).length && !moved.length) return missed.unread ? note({ op: "updated", entry_id: e.id, kind: e.kind, title: e.title, project: projectName(e.id), ...missed }) : null;
 
     if (Object.keys(set).length) write(e.id, set);
     edited.push(e.id);
     const dates = "scheduled_for" in set || "due_at" in set;
     const op: ChangeOp = dates ? "rescheduled" : "remind_at" in set && set.remind_at ? "reminder_set" : "updated";
-    return record(op, e, set, moved);
+    return record(op, e, set, moved, missed);
   }
 
-  function record(op: ChangeOp, before: Entry, set: EntrySet, moved: NonNullable<Change["links"]> = []): Change {
+  function record(op: ChangeOp, before: Entry, set: EntrySet, moved: NonNullable<Change["links"]> = [], missed: Pick<Change, "unread"> = {}): Change {
     const now = entries.get(before.id)!;
     return note({
       op,
@@ -267,6 +338,7 @@ export function createResolver(w: World) {
       before: valuesBefore(before, set),
       after: set,
       ...(moved.length ? { links: moved } : {}),
+      ...missed,
     });
   }
 
@@ -282,7 +354,7 @@ export function createResolver(w: World) {
       write(id, { status: "dropped" });
       return record("dropped", e, { status: "dropped" });
     }
-    const set = completionPatch(e, w.zone, w.now);
+    const set = completionPatch(e, w.zone, said);
     if (set.attrs) set.attrs = Object.fromEntries(Object.entries(set.attrs).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(e.attrs?.[k])));
     write(id, set);
     return record("completed", e, set);
@@ -292,7 +364,7 @@ export function createResolver(w: World) {
     const e = entries.get(w.photos?.[a.n - 1] ?? "");
     if (!e) return null;
     const set: EntrySet = {};
-    if (a.title?.trim()) set.title = a.title.trim().slice(0, 120);
+    if (a.title?.trim()) set.title = cut(a.title.trim(), 120);
     if (a.text?.trim()) set.body = a.text.trim();
     if (a.project) photoProject = a.project;
     if (Object.keys(set).length) write(e.id, set);
@@ -355,11 +427,16 @@ export function valuesBefore(e: Entry, set: EntrySet): EntrySet {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** The server writes the same moment in its own way: 17:00+06:00 comes back as 11:00Z. */
+const sameMoment = (a: unknown, b: unknown) => same(a, b) || (typeof a === "string" && typeof b === "string" && Date.parse(a) === Date.parse(b));
 
 /** The changes that take a message back. Anything the user has changed since is left as they put it. */
-export function undoOps(changes: Change[], entriesNow: Iterable<Entry>, at: string): Op[] {
+export function undoOps(changes: Change[], world: { entries: Iterable<Entry>; links: Iterable<Link> }, at: string): Op[] {
   const now = new Map<string, Entry>();
-  for (const e of entriesNow) now.set(e.id, e);
+  for (const e of world.entries) now.set(e.id, e);
+  /** The project each item is in now. */
+  const home = new Map<string, string>();
+  for (const l of world.links) if (l.relation === "part_of" && !l.deleted_at) home.set(l.from, l.to);
   const ops: Op[] = [];
   const write = (id: string, set: EntrySet) => {
     ops.push({ t: "entry", id, set, at, cause: "undo" });
@@ -367,7 +444,16 @@ export function undoOps(changes: Change[], entriesNow: Iterable<Entry>, at: stri
   };
 
   for (const c of [...changes].reverse()) {
-    for (const { was, ...l } of c.links ?? []) ops.push({ t: "link", ...l, at, deleted: was === "added", cause: "undo" });
+    const given = c.links?.find((l) => l.was === "added" && l.relation === "part_of")?.to;
+    for (const { was, ...l } of c.links ?? []) {
+      const added = was === "added";
+      if (l.relation === "part_of") {
+        // Whoever has moved the item somewhere else since, wants it there.
+        if (!added && home.get(l.from) !== given) continue;
+        if (!added) home.set(l.from, l.to);
+      }
+      ops.push({ t: "link", ...l, at, deleted: added, cause: "undo" });
+    }
     if (!c.entry_id) continue;
     const e = now.get(c.entry_id);
     if (!e) continue;
@@ -383,7 +469,7 @@ export function undoOps(changes: Change[], entriesNow: Iterable<Entry>, at: stri
         if (Object.keys(attrs).length) back.attrs = attrs;
       } else {
         const current = k === "deleted" ? !!e.deleted_at : e[k as keyof Entry];
-        if (same(current, c.after[k as keyof EntrySet])) back[k] = old;
+        if ((k === "due_at" || k === "remind_at" ? sameMoment : same)(current, c.after[k as keyof EntrySet])) back[k] = old;
       }
     }
     if (Object.keys(back).length) write(e.id, back as EntrySet);

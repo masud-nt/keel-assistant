@@ -3,9 +3,9 @@ import { applySet, resolveActions, undoOps, type Action, type Entry, type Link, 
 import { NOW, entry, partOf, zone } from "./helpers";
 
 /** Runs actions against a small world and returns the ops, the changes and the world afterwards. */
-function run(actions: Action[], entries: Entry[] = [], links: Link[] = [], extra: { photos?: string[]; now?: Date } = {}) {
+function run(actions: Action[], entries: Entry[] = [], links: Link[] = [], extra: { photos?: string[]; now?: Date; written?: Date } = {}) {
   let n = 0;
-  const r = resolveActions(actions, { entries, links, zone, now: extra.now ?? NOW, newId: () => `new${++n}`, cause: "m1", photos: extra.photos });
+  const r = resolveActions(actions, { entries, links, zone, now: extra.now ?? NOW, written: extra.written, newId: () => `new${++n}`, cause: "m1", photos: extra.photos });
   const after = play(entries, links, r.ops);
   return { ...r, ...after };
 }
@@ -63,6 +63,32 @@ describe("add", () => {
     expect(w.by("Send the deck").scheduled_for).toBe("2026-12-31");
     expect(w.changes[0]).toMatchObject({ op: "rescheduled", entry_id: e.id });
   });
+  it("the same title on another day, or with another reminder, is another task", () => {
+    const e = entry({ title: "Call mum", scheduled_for: "2026-12-30", remind_at: "2026-12-30T19:00:00+06:00" });
+    const w = run([{ do: "add", kind: "task", title: "Call mum", day: "friday" }], [e]);
+    expect(w.live.map((x) => x.scheduled_for)).toEqual(["2026-12-30", "2027-01-01"]);
+    const pills = run([{ do: "add", kind: "task", title: "Take the pill", remind: "today 14:00" }, { do: "add", kind: "task", title: "Take the pill", remind: "today 21:00" }]);
+    expect(pills.live.map((x) => x.remind_at)).toEqual(["2026-12-30T14:00:00+06:00", "2026-12-30T21:00:00+06:00"]);
+    // Saying it again, with a time this once, is still the same one. So is naming a new day for something late.
+    expect(run([{ do: "add", kind: "task", title: "Call mum", day: "today" }], [e]).live).toHaveLength(1);
+    const late = entry({ title: "Send the invoice", scheduled_for: "2026-12-28" });
+    expect(run([{ do: "add", kind: "task", title: "Send the invoice", day: "tomorrow" }], [late]).live.map((x) => x.scheduled_for)).toEqual(["2026-12-31"]);
+  });
+  it("a new project isn't folded into one with a similar name", () => {
+    const known = [entry({ kind: "project", title: "Shop C" }), entry({ kind: "project", title: "Home renovation" })];
+    const w = run([{ do: "add", kind: "project", title: "Home" }, { do: "add", kind: "task", title: "Print the menu", project: "Coffee shop C" }, { do: "add", kind: "task", title: "Buy paint", project: "renovation" }], known);
+    expect(w.projectOf("Print the menu")).toBe("Coffee shop C");
+    expect(w.projectOf("Buy paint")).toBe("Home renovation");
+    expect(w.live.filter((x) => x.kind === "project").map((x) => x.title)).toEqual(["Shop C", "Home renovation", "Home", "Coffee shop C"]);
+  });
+  it("an event is on the day it starts, whatever day was named next to it", () => {
+    const e = run([{ do: "add", kind: "event", title: "Call", day: "friday", due: "friday 15:00" }]).by("Call");
+    expect(e).toMatchObject({ due_at: "2027-01-01T15:00:00+06:00" });
+    expect(e.scheduled_for).toBeUndefined();
+    const fair = entry({ kind: "event", title: "Fair", scheduled_for: "2027-01-01" });
+    const timed = run([{ do: "edit", id: fair.id, due: "10:00" }], [fair]).by("Fair");
+    expect([timed.due_at, timed.scheduled_for]).toEqual(["2027-01-01T10:00:00+06:00", undefined]);
+  });
   it("adds new facts to a known person or project", () => {
     const p = entry({ kind: "person", title: "Rafi Ahmed", body: "Runs shipping" });
     const w = run([{ do: "add", kind: "person", title: "Rafi", note: "Prefers calls" }], [p]);
@@ -98,6 +124,62 @@ describe("add", () => {
   it("moves a reminder that has just passed to the next day", () => {
     expect(run([{ do: "add", kind: "task", title: "x", remind: "2026-12-30T09:00" }]).by("x").remind_at).toBe("2026-12-31T09:00:00+06:00");
   });
+  // It is 11:00 on Wednesday 30 December.
+  it("sets reminders the way people ask for them", () => {
+    const remind = (words: string, more: object = {}) => run([{ do: "add", kind: "task", title: "x", remind: words, ...more }]).by("x").remind_at?.slice(0, 16);
+    expect(remind("tonight at 9")).toBe("2026-12-30T21:00");
+    expect(remind("in 30 minutes")).toBe("2026-12-30T11:30");
+    expect(remind("tomorrow at 9")).toBe("2026-12-31T09:00");
+    expect(remind("in the morning")).toBe("2026-12-31T09:00");
+    // An evening named for today is today's, whichever day the item itself is planned for.
+    expect(remind("this evening", { day: "saturday" })).toBe("2026-12-30T18:00");
+    expect(remind("evening", { day: "saturday" })).toBe("2027-01-02T18:00");
+  });
+  it("a reminder without a time rings in the morning, or later today", () => {
+    const remind = (words: string, now: string) => run([{ do: "add", kind: "task", title: "x", remind: words }], [], [], { now: new Date(now) }).by("x").remind_at?.slice(0, 16);
+    expect(remind("tomorrow", "2026-12-30T11:00:00+06:00")).toBe("2026-12-31T09:00");
+    expect(remind("today", "2026-12-30T07:10:00+06:00")).toBe("2026-12-30T09:00");
+    expect(remind("today", "2026-12-30T11:10:00+06:00")).toBe("2026-12-30T15:00");
+    expect(remind("today", "2026-12-30T22:10:00+06:00")).toBe("2026-12-31T09:00");
+  });
+  it("an hour that repeats is not moved to the evening because it has passed today", () => {
+    const w = run([{ do: "add", kind: "task", title: "Vitamins", repeat: "daily", remind: "at 8" }, { do: "add", kind: "task", title: "Once", remind: "at 8" }]);
+    expect([w.by("Vitamins").remind_at, w.by("Once").remind_at]).toEqual(["2026-12-31T08:00:00+06:00", "2026-12-30T20:00:00+06:00"]);
+  });
+  it("counts back from when something starts", () => {
+    const remind = (words: string, due = "friday 17:00") => run([{ do: "add", kind: "event", title: "x", due, remind: words }]).by("x").remind_at?.slice(0, 16);
+    expect(remind("15 minutes before")).toBe("2027-01-01T16:45");
+    expect(remind("an hour before")).toBe("2027-01-01T16:00");
+    expect(remind("a day before")).toBe("2026-12-31T17:00");
+    expect(remind("the day before", "friday")).toBe("2026-12-31T09:00");
+    expect(remind("on the day")).toBe("2027-01-01T09:00");
+    // It is 11:00. Too late for the full quarter of an hour, so right away.
+    expect(remind("15 minutes before", "today 11:10")).toBe("2026-12-30T11:01");
+  });
+  it("says which words it couldn't read as a time, instead of dropping them", () => {
+    const { changes, by } = run([{ do: "add", kind: "task", title: "Call Nadia", day: "friday", remind: "when she lands" }]);
+    expect(changes[0]).toMatchObject({ op: "created", unread: { remind: "when she lands" } });
+    expect(by("Call Nadia").remind_at).toBeUndefined();
+    const t = entry({ title: "Deck" });
+    const r = run([{ do: "edit", id: t.id, remind: "when she lands" }], [t]);
+    expect([r.ops, r.changes]).toEqual([[], [expect.objectContaining({ op: "updated", title: "Deck", unread: { remind: "when she lands" } })]]);
+    expect(undoOps(r.changes, { entries: [t], links: [] }, NOW.toISOString())).toEqual([]);
+    expect(run([{ do: "add", kind: "task", title: "x", day: "friday" }]).changes[0].unread).toBeUndefined();
+  });
+  it("counts days from when something was written, not from when it could be answered", () => {
+    const late = { written: new Date("2026-12-30T23:30:00+06:00"), now: new Date("2026-12-31T07:00:00+06:00") };
+    const w = run([{ do: "add", kind: "task", title: "Call the bank", day: "tomorrow", remind: "tomorrow at 9" }, { do: "add", kind: "task", title: "Oven", remind: "in 30 minutes" }], [], [], late);
+    expect(w.by("Call the bank")).toMatchObject({ scheduled_for: "2026-12-31", remind_at: "2026-12-31T09:00:00+06:00", created_at: late.now.toISOString() });
+    // Its time has passed while it waited, so it rings right away.
+    expect(w.by("Oven").remind_at).toBe("2026-12-31T07:01:00+06:00");
+    const t = entry({ title: "Deck" });
+    expect(run([{ do: "done", id: t.id }], [t], [], late).by("Deck").attrs?.done_at).toBe(late.written.toISOString());
+  });
+  it("a yearly item starts on the day that was given and remembers it", () => {
+    const w = run([{ do: "add", kind: "task", title: "Renew insurance", day: "10 march", repeat: "yearly" }, { do: "add", kind: "event", title: "Tania's birthday", due: "10 march", repeat: "yearly" }]);
+    expect(w.by("Renew insurance")).toMatchObject({ scheduled_for: "2027-03-10", attrs: { repeat: "yearly:03-10" } });
+    expect(w.by("Tania's birthday").due_at).toBe("2027-03-10T23:59:00+06:00");
+  });
 });
 
 describe("edit, done, drop, delete", () => {
@@ -117,6 +199,25 @@ describe("edit, done, drop, delete", () => {
     const e = entry({ title: "x", due_at: "2026-12-30T17:00:00+06:00", remind_at: "2026-12-30T16:00:00+06:00" });
     const w = run([{ do: "edit", id: e.id, due: "2027-01-02T17:00" }], [e]);
     expect(w.by("x").remind_at).toBe("2027-01-02T16:00:00+06:00");
+  });
+  it("a reminder moves with the day it belongs to, and only with that", () => {
+    const remind = (p: Partial<Entry>, a: Partial<Extract<Action, { do: "edit" }>>) => {
+      const e = entry({ title: "x", ...p });
+      return run([{ do: "edit", id: e.id, ...a }], [e]).by("x").remind_at;
+    };
+    const friday = { due_at: "2027-01-01T17:00:00+06:00", remind_at: "2027-01-01T15:00:00+06:00" };
+    // Planning work on something doesn't move its deadline, so neither the warning before that.
+    expect(remind(friday, { day: "tomorrow" })).toBe("2027-01-01T15:00:00+06:00");
+    expect(remind({ ...friday, scheduled_for: "2026-12-30" }, { day: "tomorrow" })).toBe("2027-01-01T15:00:00+06:00");
+    expect(remind({ ...friday, scheduled_for: "2026-12-30" }, { due: "saturday 17:00" })).toBe("2027-01-02T15:00:00+06:00");
+    // A plan and its reminder go together, and so does an item that is nothing but a reminder.
+    expect(remind({ scheduled_for: "2026-12-30", remind_at: "2026-12-30T16:00:00+06:00" }, { day: "friday" })).toBe("2027-01-01T16:00:00+06:00");
+    expect(remind({ remind_at: "2026-12-31T09:00:00+06:00" }, { day: "friday" })).toBe("2027-01-01T09:00:00+06:00");
+    expect(remind({ remind_at: "2026-12-31T09:00:00+06:00" }, { due: "friday 17:00" })).toBe("2026-12-31T09:00:00+06:00");
+  });
+  it("a reminder that would land in the past rings later that day", () => {
+    const e = entry({ title: "x", scheduled_for: "2027-01-01", remind_at: "2027-01-01T09:00:00+06:00" });
+    expect(run([{ do: "edit", id: e.id, day: "today" }], [e]).by("x").remind_at).toBe("2026-12-30T12:00:00+06:00");
   });
   it("moves an item to another project, or out of one", () => {
     const [a, b, t] = [entry({ kind: "project", title: "A" }), entry({ kind: "project", title: "B" }), entry({ title: "x" })];
@@ -171,7 +272,7 @@ describe("undo", () => {
     const r = resolveActions(actions, { entries, links, zone, now: NOW, newId: () => `new${++n}`, cause: "m1" });
     const mid = play(entries, links, r.ops);
     const now = between ? between(mid.all) : mid.all;
-    return play(now, mid.links, undoOps(r.changes, now, NOW.toISOString()));
+    return play(now, mid.links, undoOps(r.changes, { entries: now, links: mid.links }, NOW.toISOString()));
   };
   it("puts everything back", () => {
     const e = entry({ title: "x", scheduled_for: "2026-12-30", body: "a", attrs: { k: 1 } });
@@ -181,6 +282,24 @@ describe("undo", () => {
     expect(w.by("x")).toMatchObject({ scheduled_for: "2026-12-30", body: "a", status: "open", attrs: { k: 1 } });
     expect(w.by("x").attrs).toEqual({ k: 1 });
     expect(w.projectOf("x")).toBeUndefined();
+  });
+  it("puts deadlines and reminders back after the server has written them its own way", () => {
+    const e = entry({ title: "x", due_at: "2026-12-30T17:00:00+06:00", remind_at: "2026-12-30T16:00:00+06:00" });
+    const synced = (es: Entry[]) => es.map((x) => ({ ...x, due_at: new Date(x.due_at!).toISOString(), remind_at: new Date(x.remind_at!).toISOString() }));
+    const w = undo([e], [], [{ do: "edit", id: e.id, due: "friday 17:00" }], synced);
+    expect(w.by("x")).toMatchObject({ due_at: e.due_at, remind_at: e.remind_at });
+  });
+  it("leaves an item in the project the user has moved it to since", () => {
+    const [a, b, c, t] = [entry({ kind: "project", title: "A" }), entry({ kind: "project", title: "B" }), entry({ kind: "project", title: "C" }), entry({ title: "x" })];
+    const all = [a, b, c, t];
+    const w = run([{ do: "edit", id: t.id, project: "B" }], all, [partOf(t, a)]);
+    expect(w.projectOf("x")).toBe("B");
+    const back = (links: Link[]) => play(all, links, undoOps(w.changes, { entries: all, links }, NOW.toISOString()));
+    expect(back(w.links).projectOf("x")).toBe("A");
+    // By hand to C: the link to B is gone and there is one to C.
+    const byHand = back([...w.links.map((l) => ({ ...l, deleted_at: "2026-12-30T05:00:01.000Z" })), partOf(t, c)]);
+    expect(byHand.projectOf("x")).toBe("C");
+    expect(byHand.links.filter((l) => !l.deleted_at)).toHaveLength(1);
   });
   it("restores a deleted item", () => {
     const e = entry({ kind: "note", title: "x" });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bucketise, canonicalRepeat, completionPatch, dayOf, isActionable, nextOccurrence, parseRepeat, timeOf, zoneFor, type Entry } from "../src/index";
+import { applySet, bucketise, canonicalRepeat, completionPatch, dayOf, isActionable, nextOccurrence, nextTurns, parseRepeat, rollForward, timeOf, zoneFor, type Entry } from "../src/index";
 
 const zone = zoneFor("Asia/Dhaka");
 let n = 0;
@@ -10,6 +10,10 @@ describe("dayOf and timeOf", () => {
     expect(dayOf(entry({ scheduled_for: "2026-12-09", due_at: "2026-12-20T18:00:00+06:00" }), zone)).toBe("2026-12-09");
     expect(dayOf(entry({ due_at: "2026-12-20T18:00:00+06:00" }), zone)).toBe("2026-12-20");
     expect(dayOf(entry({}), zone)).toBeUndefined();
+  });
+  it("an event is on the day it starts, even when an older plan says otherwise", () => {
+    const e = entry({ kind: "event", status: undefined, scheduled_for: "2026-12-09", due_at: "2026-12-20T18:00:00+06:00" });
+    expect([dayOf(e, zone), timeOf(e, zone)]).toEqual(["2026-12-20", "18:00"]);
   });
   it("treats 23:59 as 'no time given'", () => {
     expect(timeOf(entry({ due_at: "2026-12-20T23:59:00+06:00" }), zone)).toBeUndefined();
@@ -148,8 +152,63 @@ describe("completionPatch", () => {
     const e = entry({ scheduled_for: "2026-12-15", attrs: { repeat: "monthly" } });
     expect(completionPatch(e, zone, now).scheduled_for).toBe("2027-01-15");
   });
+  it("done before its deadline, it moves on to the next deadline instead of coming straight back", () => {
+    const rent = entry({ scheduled_for: "2026-12-28", due_at: "2027-01-01T18:00:00+06:00", attrs: { repeat: "monthly:1" } });
+    expect(completionPatch(rent, zone, now)).toMatchObject({ scheduled_for: "2027-02-01", due_at: "2027-02-01T18:00:00+06:00" });
+    const report = entry({ scheduled_for: "2026-12-28", due_at: "2026-12-31T18:00:00+06:00", attrs: { repeat: "weekly:thu" } });
+    expect(completionPatch(report, zone, now)).toMatchObject({ scheduled_for: "2027-01-07", due_at: "2027-01-07T18:00:00+06:00" });
+  });
+  it("keeps the days between plan and deadline when the plan is what repeats", () => {
+    const e = entry({ scheduled_for: "2026-12-28", due_at: "2026-12-29T18:00:00+06:00", attrs: { repeat: "weekly:mon" } });
+    expect(completionPatch(e, zone, now)).toMatchObject({ scheduled_for: "2027-01-04", due_at: "2027-01-05T18:00:00+06:00" });
+  });
+  it("a yearly item keeps its date, done early or late", () => {
+    const yearly = (day: string, repeat = "yearly") => completionPatch(entry({ scheduled_for: day, attrs: { repeat } }), zone, now).scheduled_for;
+    expect([yearly("2026-12-25"), yearly("2026-12-28"), yearly("2027-01-05"), yearly("2024-12-25")]).toEqual(["2027-12-25", "2027-12-28", "2028-01-05", "2027-12-25"]);
+    // The 29th of February waits for the next leap year without forgetting which day it is.
+    expect(["2027-02-28", "2028-02-29", "2029-02-28"]).toEqual([nextOccurrence("yearly:02-29", "2026-12-28"), nextOccurrence("yearly:02-29", "2027-02-28"), nextOccurrence("yearly:02-29", "2028-02-29")]);
+  });
   it("a repeating item with no day gets one", () => {
     const e = entry({ attrs: { repeat: "daily" } });
     expect(completionPatch(e, zone, now).scheduled_for).toBe("2026-12-29");
+  });
+});
+
+describe("the turns of something that repeats", () => {
+  const now = new Date("2026-12-30T05:00:00Z"); // Wednesday, 11:00
+  const days = (e: Entry, until: string, least = 0) => nextTurns(e, zone, now, until, least).map((x) => [x.scheduled_for, x.remind_at?.slice(0, 16)]);
+  const water = { title: "Water the plants", attrs: { repeat: "daily" } };
+
+  it("lists its own day and the ones after it", () => {
+    const e = entry({ ...water, scheduled_for: "2026-12-30", remind_at: "2026-12-30T08:00:00+06:00" });
+    expect(days(e, "2027-01-01")).toEqual([["2026-12-30", "2026-12-30T08:00"], ["2026-12-31", "2026-12-31T08:00"], ["2027-01-01", "2027-01-01T08:00"]]);
+  });
+  it("goes on from today when turns were missed", () => {
+    const e = entry({ ...water, scheduled_for: "2026-12-27", remind_at: "2026-12-27T08:00:00+06:00" });
+    expect(days(e, "2026-12-31")).toEqual([["2026-12-30", "2026-12-30T08:00"], ["2026-12-31", "2026-12-31T08:00"]]);
+  });
+  it("gives at least as many as asked, however far apart they are", () => {
+    const rent = entry({ scheduled_for: "2027-01-01", due_at: "2027-01-01T17:00:00+06:00", attrs: { repeat: "monthly:1" } });
+    expect(nextTurns(rent, zone, now, "2026-12-31", 2).map((x) => x.due_at)).toEqual(["2027-01-01T17:00:00+06:00", "2027-02-01T17:00:00+06:00"]);
+  });
+  it("a turn that was moved keeps its own day, the next ones follow the rule", () => {
+    const e = entry({ scheduled_for: "2026-12-31", attrs: { repeat: "weekly:mon" } });
+    expect(nextTurns(e, zone, now, "2027-01-11", 0).map((x) => x.scheduled_for)).toEqual(["2026-12-31", "2027-01-04", "2027-01-11"]);
+  });
+  it("something that doesn't repeat has one", () => {
+    const e = entry({ scheduled_for: "2026-12-27" });
+    expect(nextTurns(e, zone, now, "2027-01-11", 3)).toEqual([e]);
+  });
+
+  it("an event moves on by itself once its day is over", () => {
+    const standup = entry({ kind: "event", status: undefined, due_at: "2026-12-28T10:00:00+06:00", remind_at: "2026-12-28T09:45:00+06:00", attrs: { repeat: "weekly:mon" } });
+    const patch = rollForward(standup, zone, now)!;
+    expect(patch).toEqual({ due_at: "2027-01-04T10:00:00+06:00", remind_at: "2027-01-04T09:45:00+06:00" });
+    expect(rollForward(applySet(standup, standup.id, patch, "x"), zone, now)).toBeUndefined();
+    const today = entry({ kind: "event", status: undefined, due_at: "2026-12-30T10:00:00+06:00", attrs: { repeat: "daily" } });
+    expect(rollForward(today, zone, now)).toBeUndefined();
+    expect(rollForward({ ...standup, attrs: {} }, zone, now)).toBeUndefined();
+    expect(rollForward({ ...standup, kind: "task", status: "open" }, zone, now)).toBeUndefined();
+    expect(rollForward({ ...standup, deleted_at: "x" }, zone, now)).toBeUndefined();
   });
 });

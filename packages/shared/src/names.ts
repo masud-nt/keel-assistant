@@ -23,8 +23,11 @@ function nameWords(name: string): string[] {
   return significant.length ? significant : all;
 }
 
-/** Finds what a person means by a short name: "B" is "Company B", "tech studio" is "TechStudio". */
-export function findByName<T extends { title: string }>(name: string, items: Iterable<T>): T | undefined {
+/**
+ * Finds what a person means by a short name: "B" is "Company B", "tech studio" is "TechStudio".
+ * @param strict a name that says more than a known one is something else: "Coffee shop C" is not "Shop C"
+ */
+export function findByName<T extends { title: string }>(name: string, items: Iterable<T>, strict = false): T | undefined {
   const want = nameWords(name);
   if (!want.length) return undefined;
   const key = want.join("");
@@ -34,6 +37,7 @@ export function findByName<T extends { title: string }>(name: string, items: Ite
     const have = nameWords(item.title);
     if (!have.length) continue;
     if (have.join("") === key) return item;
+    if (strict && have.length < want.length) continue;
     const [small, big] = have.length <= want.length ? [have, want] : [want, have];
     const gap = big.length - small.length;
     if (gap < bestGap && small.every((w) => big.includes(w))) {
@@ -43,6 +47,12 @@ export function findByName<T extends { title: string }>(name: string, items: Ite
   }
   return best;
 }
+
+const sameKey = (words: (s: string) => string[]) => (a: string, b: string): boolean => words(a).join("") !== "" && words(a).join("") === words(b).join("");
+/** True when two names are written the same, apart from case, accents, spaces and punctuation. */
+export const sameName = sameKey(wordsOf);
+/** The same, and "B" is also "Company B". */
+export const sameNameInShort = sameKey(nameWords);
 
 /** True when two titles say the same thing apart from case, punctuation and small words. */
 export function sameTitle(a: string, b: string): boolean {

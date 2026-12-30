@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildContext, type AssistantContext, type Entry, type Link } from "../src/index";
+import { buildContext, cut, MAX_CONTEXT_CHARS, MAX_CONTEXT_ITEMS, type AssistantContext, type Entry, type Link } from "../src/index";
 import { NOW, entry, partOf, zone } from "./helpers";
 
 type P = Partial<Parameters<typeof buildContext>[0]>;
@@ -56,6 +56,24 @@ describe("buildContext for a conversation", () => {
     expect(c.items.length).toBeLessThanOrEqual(90);
     expect(JSON.stringify(c).length).toBeLessThan(22_000);
     expect(c.hidden).toBeGreaterThan(600);
+  });
+  it("never sends more than the server takes, and keeps what matters most", () => {
+    const p = entry({ kind: "project", title: "B" });
+    const many = (n: number, more: Partial<Entry>) => Array.from({ length: n }, (_, i) => entry({ title: `Pricing ${more.scheduled_for ?? "x"} ${i} ${"long ".repeat(30)}`, ...more }));
+    const own = [...many(20, { scheduled_for: "2026-12-28" }), ...many(20, { scheduled_for: "2026-12-30" }), ...many(20, { scheduled_for: "2027-01-02" }), ...many(20, {}), ...many(20, { status: "waiting" }), ...many(20, { kind: "decision", status: undefined, body: "b".repeat(900) })];
+    const others = [...many(40, { scheduled_for: "2026-12-29" }), ...many(40, { scheduled_for: "2026-12-30" }), ...many(40, { scheduled_for: "2027-01-03" })];
+    const c = ctx([p, ...own, ...others, entry({ kind: "decision", title: "Pricing stays at $19", status: undefined, body: "No yearly discount" })], { focusId: p.id, text: "what did we decide on pricing stays?" }, own.map((e) => partOf(e, p)));
+    expect(c.items.length).toBeLessThanOrEqual(MAX_CONTEXT_ITEMS);
+    expect(JSON.stringify(c.items).length).toBeLessThanOrEqual(MAX_CONTEXT_CHARS);
+    expect(c.items[0].group).toBe("focus");
+    expect(group(c, "related")).toContain("Pricing stays at $19");
+    expect(group(c, "someday")).toEqual([]);
+    expect(group(c, "today").length).toBeGreaterThan(20);
+    expect(c.items.length + c.hidden!).toBeGreaterThan(150);
+  });
+  it("never cuts an emoji in half", () => {
+    expect([cut("ab\u{1F600}cd", 3), cut("ab\u{1F600}cd", 4), cut("ab", 5)]).toEqual(["ab", "ab\u{1F600}", "ab"]);
+    expect(item(ctx([entry({ title: `${"x".repeat(139)}\u{1F600}`, scheduled_for: "2026-12-30" })]), `${"x".repeat(139)}…`)).toBeDefined();
   });
   it("skips photos' files, deleted and finished items, but keeps today's finished ones", () => {
     const c = ctx([entry({ title: "gone", deleted_at: "2026-12-01T00:00:00Z" }), entry({ title: "old", status: "done", attrs: { done_at: "2026-12-01T00:00:00Z" } }), entry({ title: "ticked", status: "done", attrs: { done_at: NOW.toISOString() } })]);
