@@ -1,73 +1,78 @@
-import type { Entry, EntryPatch, Message, Receipt, Settings } from "@pa/shared";
+import { createEventReader, type ChatRequest, type StreamEvent, type SyncRequest, type SyncResponse } from "@pa/shared";
+import { ApiError, patiently, refuse, type FetchLike } from "./http";
 
-export type Attachment = { key: string; thumb_key?: string; mime: string; width?: number; height?: number; bytes?: number };
-export type ChatResult = { message_id: string; reply: string; receipt: Receipt; partial: boolean };
-export type Queued = { message_id: string; queued: true };
-export type Today = { date: string; overdue: Entry[]; today: Entry[]; urgent: Entry[] };
-export type EntryDetail = {
-  entry: Entry;
-  links: Array<{ id: string; relation: string; direction: "out" | "in"; other: { id: string; kind: string; title: string } }>;
-  images: Array<{ id: string; title: string; file?: Attachment }>;
-};
 export type ApiConfig = { baseUrl: string; token: string };
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public code?: string,
-  ) {
-    super(code ? `${status} ${code}` : `HTTP ${status}`);
-    this.name = "ApiError";
-  }
-}
+/** A photo in storage, as it is kept on its entry. */
+export type StoredPhoto = { key: string; thumb_key?: string; mime: string; width?: number; height?: number };
 
-type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+const TIMEOUT = 30_000;
+const LONG_TIMEOUT = 90_000;
+/** Below this, two texts merely share a language. */
+const NEAR = 0.35;
 
-export function createApi(cfg: ApiConfig, fetchImpl: FetchLike = fetch) {
+export function createApi(cfg: ApiConfig, fetchImpl: FetchLike) {
   const base = cfg.baseUrl.replace(/\/+$/, "");
-  const authHeaders = () => ({ Authorization: `Bearer ${cfg.token}` });
+  const auth = { Authorization: `Bearer ${cfg.token}` };
 
-  async function request<T>(method: string, path: string, opts: { json?: unknown; raw?: BodyInit; contentType?: string } = {}): Promise<{ status: number; data: T }> {
-    const headers: Record<string, string> = { ...authHeaders() };
-    let body: BodyInit | undefined;
-    if (opts.json !== undefined) {
-      headers["Content-Type"] = "application/json";
-      body = JSON.stringify(opts.json);
-    } else if (opts.raw !== undefined) {
-      headers["Content-Type"] = opts.contentType ?? "application/octet-stream";
-      body = opts.raw;
-    }
-    let res: Response;
-    try {
-      res = await fetchImpl(base + path, { method, headers, body });
-    } catch {
-      throw new ApiError(0, "network");
-    }
-    const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
-    if (!res.ok) throw new ApiError(res.status, data?.error);
-    return { status: res.status, data: data as T };
-  }
+  const post = <T>(path: string, body: BodyInit, contentType: string, ms = TIMEOUT) =>
+    patiently(ms, undefined, async (signal) => {
+      const res = await fetchImpl(base + path, { method: "POST", headers: { ...auth, "Content-Type": contentType }, body, signal });
+      return res.ok ? ((await res.json()) as T) : refuse(res);
+    });
+  const postJson = <T>(path: string, body: unknown) => post<T>(path, JSON.stringify(body), "application/json");
 
   return {
-    authHeaders,
+    authHeaders: auth,
     fileUrl: (key: string) => `${base}/files/${key}`,
 
-    async chat(text: string, attachments?: Attachment[]): Promise<ChatResult | Queued> {
-      const { status, data } = await request<ChatResult | Queued>("POST", "/chat", { json: attachments?.length ? { text, attachments } : { text } });
-      return status === 202 ? { message_id: (data as Queued).message_id, queued: true } : data;
-    },
-    undo: async (messageId: string) => (await request<{ reverted: number }>("POST", "/undo", { json: { message_id: messageId } })).data,
-    messages: async (limit = 30) => (await request<Message[]>("GET", `/messages?limit=${limit}`)).data,
-    today: async () => (await request<Today>("GET", "/today")).data,
-    entry: async (id: string) => (await request<EntryDetail>("GET", `/entries/${encodeURIComponent(id)}`)).data,
-    patchEntry: async (id: string, patch: EntryPatch) => (await request<Entry>("PATCH", `/entries/${encodeURIComponent(id)}`, { json: patch })).data,
-    async upload(bytes: Blob | ArrayBuffer, mime: string, thumbOf?: string) {
-      const q = thumbOf ? `?thumb_of=${encodeURIComponent(thumbOf)}` : "";
-      return (await request<{ key: string; bytes: number; mime: string }>("POST", `/upload${q}`, { raw: bytes as BodyInit, contentType: mime })).data;
-    },
-    transcribe: async (bytes: Blob | ArrayBuffer, mime: string) => (await request<{ text: string }>("POST", "/transcribe", { raw: bytes as BodyInit, contentType: mime })).data.text,
-    getSettings: async () => (await request<Settings>("GET", "/settings")).data,
-    putSettings: async (p: Partial<Settings>) => (await request<Settings>("PUT", "/settings", { json: p })).data,
+    /** Hands over the answer piece by piece. Fails unless the answer arrived completely. */
+    chat: (req: ChatRequest, onEvent: (event: StreamEvent) => void, signal?: AbortSignal): Promise<void> =>
+      patiently(TIMEOUT, signal, async (stop, alive) => {
+        const res = await fetchImpl(`${base}/chat`, { method: "POST", headers: { ...auth, "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(req), signal: stop });
+        if (!res.ok) return refuse(res);
+        let finished = false;
+        let broken: unknown;
+        const events = createEventReader((event) => {
+          if (event.e === "done" || event.e === "error") finished = true;
+          try {
+            onEvent(event);
+          } catch (e) {
+            broken ??= e;
+          }
+        });
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          alive();
+          events.push(decoder.decode(value, { stream: true }));
+          if (broken) {
+            void reader.cancel().catch(() => {});
+            throw new ApiError(-1, broken instanceof Error ? broken.message : "handler failed");
+          }
+        }
+        events.end();
+        if (!finished) throw new ApiError(0, "cut off");
+      }),
+
+    sync: (req: SyncRequest) => postJson<SyncResponse>("/sync", req),
+
+    /** Ids of the memories closest in meaning, best first. */
+    nearest: async (query: string, k = 8): Promise<string[]> => (await postJson<Array<{ id: string; score: number }>>("/search", { query, k })).filter((r) => r.score > NEAR).map((r) => r.id),
+
+    upload: async (bytes: ArrayBuffer, mime: string, thumbOf?: string): Promise<{ key: string }> =>
+      post(`/upload${thumbOf ? `?thumb_of=${encodeURIComponent(thumbOf)}` : ""}`, bytes, mime, LONG_TIMEOUT),
+
+    transcribe: async (bytes: ArrayBuffer, mime: string): Promise<string> => (await post<{ text: string }>("/transcribe", bytes, mime, LONG_TIMEOUT)).text,
+
+    /** Whether the server answers, and which version it runs. */
+    health: () =>
+      patiently(TIMEOUT, undefined, async (signal) => {
+        const res = await fetchImpl(`${base}/health`, { signal });
+        return res.ok ? ((await res.json()) as { ok: boolean; version?: number }) : refuse(res);
+      }),
   };
 }
 
