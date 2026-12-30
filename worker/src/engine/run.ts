@@ -1,0 +1,98 @@
+import type { Action, ChatRequest, ContextItem, Mode, StreamEvent } from "@pa/shared";
+import { readAction } from "./actions";
+import { createOutputParser, type Piece } from "./parse";
+import { buildPrompt, type Prompt } from "./prompt";
+
+export type Usage = { in: number; out: number };
+export type ModelEvent = { text: string } | { usage: Usage };
+export type CallModel = (model: string, prompt: Prompt, opts: { maxTokens: number }) => AsyncIterable<ModelEvent>;
+
+/** What each job may do. Anything else a model writes is ignored. */
+const ALLOWED: Record<Mode, ReadonlySet<Action["do"]>> = {
+  chat: new Set(["add", "edit", "done", "drop", "delete", "photo", "show"]),
+  brief: new Set(["top"]),
+  plan: new Set(["suggest"]),
+  steps: new Set(["step"]),
+  catchup: new Set(["show"]),
+};
+const MAX_TOKENS: Record<Mode, number> = { chat: 1400, brief: 400, plan: 1200, steps: 400, catchup: 600 };
+
+const NO_ANSWER = "I couldn't put an answer together for that. Try saying it another way.";
+
+export type AnswerDeps = {
+  /** Models to try, best first. */
+  models: string[];
+  call: CallModel;
+  /** Photos of the message, as data URLs. */
+  images?: string[];
+  /** Memories found by meaning, added to the ones the phone sent. */
+  extra?: ContextItem[];
+};
+
+/** Answers one request as a stream of actions and text. It reads and writes no data: the phone applies the actions. */
+export async function* answer(req: ChatRequest, deps: AnswerDeps): AsyncGenerator<StreamEvent> {
+  const started = Date.now();
+  const known = new Set(req.context.items.map((i) => i.id));
+  const items = [...req.context.items, ...(deps.extra ?? []).filter((i) => !known.has(i.id))];
+  const refs = items.map((i) => i.id);
+  const prompt = buildPrompt({ ...req, context: { ...req.context, items } }, deps.images ?? []);
+
+  let failure: unknown;
+  for (const model of deps.models) {
+    let usage: Usage | undefined;
+    let said = false;
+    try {
+      const parser = createOutputParser();
+      for await (const ev of deps.call(model, prompt, { maxTokens: MAX_TOKENS[req.mode] })) {
+        if ("usage" in ev) usage = ev.usage;
+        else
+          for (const out of toEvents(parser.push(ev.text), refs, req.mode)) {
+            said = true;
+            yield out;
+          }
+      }
+      for (const out of toEvents(parser.end(), refs, req.mode)) {
+        said = true;
+        yield out;
+      }
+    } catch (e) {
+      console.warn("model failed", model, e instanceof Error ? e.message : e);
+      failure = e;
+      // Part of an answer is already on screen: starting over with another model would mix the two.
+      if (said) {
+        yield { e: "error", code: errorCode(e) };
+        return;
+      }
+      continue;
+    }
+    if (said) {
+      yield { e: "done", model, ms: Date.now() - started, ...(usage ? { tokens: usage } : {}) };
+      return;
+    }
+    failure = undefined;
+  }
+
+  if (failure) {
+    yield { e: "error", code: errorCode(failure) };
+    return;
+  }
+  yield { e: "text", d: NO_ANSWER };
+  yield { e: "done", model: deps.models[deps.models.length - 1], ms: Date.now() - started };
+}
+
+function toEvents(pieces: Piece[], refs: string[], mode: Mode): StreamEvent[] {
+  const out: StreamEvent[] = [];
+  for (const p of pieces) {
+    if ("text" in p) out.push({ e: "text", d: p.text });
+    else if ("html" in p) {
+      if (ALLOWED[mode].has("show")) out.push({ e: "action", action: { do: "show", block: { type: "html", html: p.html } } });
+    } else {
+      for (const action of readAction(p.json, refs)) if (ALLOWED[mode].has(action.do)) out.push({ e: "action", action });
+    }
+  }
+  return out;
+}
+
+function errorCode(e: unknown): "quota" | "unavailable" {
+  return /\b4006\b|daily free allocation|neurons/i.test(e instanceof Error ? e.message : String(e)) ? "quota" : "unavailable";
+}
