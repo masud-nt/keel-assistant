@@ -64,6 +64,15 @@ describe("database client", () => {
     expect(v).toEqual(x);
     expect(types).toEqual(["string", "string", "string", "string", "string"]);
   });
+  it("replaces half an emoji, which would make the database refuse everything sent with it", async () => {
+    const [v] = await createDb(await freshDb()).query(`RETURN $x`, { x: ["cut \ud83d", "\ude00 off", "typed \\ud83d", "whole 😀"] });
+    expect(v).toEqual(["cut \ufffd", "\ufffd off", "typed \\ud83d", "whole 😀"]);
+  });
+  it("fails when the values don't arrive, instead of running without them", async () => {
+    forgetTokens();
+    const s = server([Response.json({ id: 1, result: [{ status: "ERR", result: "Could not decode" }, { status: "OK", result: null }, { status: "OK", result: [] }] })]);
+    await expect(createDb(conn, s.fetchImpl).run("UPSERT x", { a: 1 })).rejects.toThrow(/decode/);
+  });
   it("reports a wrong password without retrying forever", async () => {
     await expect(createDb({ ...LOCAL, ns: "test", db: "x", pass: "wrong" }).query("RETURN 1")).rejects.toThrow(/sign/i);
   });

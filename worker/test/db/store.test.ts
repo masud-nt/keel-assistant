@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { applySet, idFromBytes, type Entry, type EntrySet, type Op } from "@pa/shared";
 import { createDb, type Db } from "../../src/db/client";
+import { SCHEMA } from "../../src/db/schema";
 import { createStore, type Store } from "../../src/db/store";
 import { freshDb } from "../helpers/surreal";
 
@@ -69,6 +70,23 @@ describe("sync", () => {
     const r = await store.sync(me, [add(good, { kind: "task", title: "ok" }), add(ghost, { status: "done" })], null, 100);
     expect(r.rejected).toEqual([ghost]);
     expect(r.entries.map((e) => e.id)).toEqual([good]);
+  });
+  it("tries again when two requests touch the same thing at once", async () => {
+    const me = someone();
+    const id = newId();
+    await store.sync(me, [add(id, { kind: "task", title: "start" })], null, 1);
+    for (let round = 0; round < 4; round++) {
+      const answers = await Promise.all([1, 2, 3, 4].map((i) => store.sync(me, [add(id, { title: `round ${round} edit ${i}` }), add(newId(), { kind: "note", title: "n" })], null, 1)));
+      expect(answers.flatMap((r) => r.rejected)).toEqual([]);
+    }
+    expect((await all(me)).entries).toHaveLength(17);
+  });
+  it("only a change that can never be saved is refused. Anything else fails, and the phone keeps it", async () => {
+    // Saving fails, reading works.
+    const broken = (error: string) =>
+      createStore({ ...db, run: async (sql) => { const n = sql.split(";").filter((s) => s.trim()).length; return Array.from({ length: n }, (_, i) => (i < n - 4 ? { error } : { result: [] })); } });
+    for (const e of ["The query was not executed because it exceeded the timeout: 5s", "There was a problem with the underlying datastore", "Cannot COMMIT: Transaction conflict: Write conflict, retry the transaction. This transaction can be retried"])
+      await expect(broken(e).sync(someone(), [add(newId(), { kind: "note", title: "n" })], null, 1), e).rejects.toThrow(e.slice(0, 20));
   });
   it("never lets one owner change or read another's memory", async () => {
     const [me, other] = [someone(), someone()];
@@ -206,4 +224,21 @@ describe("removing someone", () => {
     // Nobody is left with nothing to remove twice.
     await store.erase(me);
   });
+});
+
+it("keeps when things were done, from before that was written down", async () => {
+  const me = someone();
+  const ids = [newId(), newId(), newId()];
+  await store.sync(me, [add(ids[0], { kind: "task", title: "old", status: "done" }), add(ids[1], { kind: "task", title: "new", status: "done", attrs: { done_at: "2026-12-01T10:00:00Z" } }), add(ids[2], { kind: "task", title: "open", status: "open" })], null, 1);
+  const before = (await all(me)).entries.find((e) => e.id === ids[0])!.updated_at;
+  await new Promise((r) => setTimeout(r, 2100));
+  await db.query(SCHEMA);
+  const after = (await all(me)).entries;
+  const doneAt = (i: number) => after.find((e) => e.id === ids[i])!.attrs?.done_at as string | undefined;
+  expect(Date.parse(doneAt(0)!)).toBe(Math.floor(Date.parse(before) / 1000) * 1000);
+  expect([doneAt(1), doneAt(2)]).toEqual(["2026-12-01T10:00:00Z", undefined]);
+  // Applying the schema again changes nothing.
+  const seen = after.find((e) => e.id === ids[0])!.updated_at;
+  await db.query(SCHEMA);
+  expect((await all(me)).entries.find((e) => e.id === ids[0])!.updated_at).toBe(seen);
 });

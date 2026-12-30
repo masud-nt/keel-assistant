@@ -35,7 +35,8 @@ export const forgetTokens = (): void => tokens.clear();
 const RENEW_BEFORE_S = 60;
 const TIMEOUT_MS = 25_000;
 /** What the other statements of a failed transaction report. The interesting error is the one that isn't this. */
-const KNOCK_ON = /not executed|transaction was aborted|cannot commit/i;
+const KNOCK_ON = /was not executed due to|aborted due to a prior error/i;
+export const isKnockOn = (error: string): boolean => KNOCK_ON.test(error);
 
 export function createDb(cfg: DbConfig, fetchImpl: typeof fetch = fetch): Db {
   const endpoint = `${cfg.url.replace(/^ws/, "http").replace(/\/(rpc\/?)?$/, "")}/rpc`;
@@ -73,7 +74,7 @@ export function createDb(cfg: DbConfig, fetchImpl: typeof fetch = fetch): Db {
     const names = Object.keys(vars).filter((k) => vars[k] !== undefined);
     const setup = names.length ? ["LET $vars = encoding::json::decode($json)", ...names.map((k) => `LET $${k} = $vars.${k}`)] : [];
     const statements = [...setup, sql].join("; ");
-    const params = names.length ? { json: JSON.stringify(vars) } : {};
+    const params = names.length ? { json: whole(JSON.stringify(vars)) } : {};
     for (let attempt = 0; ; attempt++) {
       const res = await post("query", [statements, params], { Authorization: `Bearer ${await token()}`, "Surreal-NS": cfg.ns, "Surreal-DB": cfg.db });
       if (res.status === 401 && attempt === 0) {
@@ -83,6 +84,8 @@ export function createDb(cfg: DbConfig, fetchImpl: typeof fetch = fetch): Db {
       if (!res.ok) throw new DbError(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const body = (await res.json()) as { result?: Array<{ status: string; result: unknown }>; error?: { message?: string } };
       if (!Array.isArray(body.result)) throw new DbError(body.error?.message ?? "the database sent an unexpected answer");
+      const lost = body.result.slice(0, setup.length).find((s) => s.status !== "OK");
+      if (lost) throw new DbError(`the values could not be read: ${lost.result}`);
       return body.result.slice(setup.length).map((s) => (s.status === "OK" ? { result: s.result } : { error: String(s.result) }));
     }
   }
@@ -92,11 +95,14 @@ export function createDb(cfg: DbConfig, fetchImpl: typeof fetch = fetch): Db {
     async query<T extends unknown[]>(sql: string, vars?: Record<string, unknown>): Promise<T> {
       const results = await run(sql, vars);
       const errors = results.flatMap((r) => (r.error === undefined ? [] : [r.error]));
-      if (errors.length) throw new DbError(errors.find((e) => !KNOCK_ON.test(e)) ?? errors[0]);
+      if (errors.length) throw new DbError(errors.find((e) => !isKnockOn(e)) ?? errors[0]);
       return results.map((r) => r.result) as T;
     },
   };
 }
+
+/** Half an emoji (from text cut at the wrong place) is written as an escape in JSON, and the database won't read it. */
+const whole = (json: string): string => json.replace(/\\(?:\\|u[dD][89a-fA-F][0-9a-fA-F]{2})/g, (m) => (m === "\\\\" ? m : "\\ufffd"));
 
 function expiryOf(jwt: string): number {
   try {

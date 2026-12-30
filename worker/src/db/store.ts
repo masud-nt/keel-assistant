@@ -1,5 +1,5 @@
 import type { Entry, Link, Message, Op, Settings, SyncResponse } from "@pa/shared";
-import type { Db } from "./client";
+import { DbError, isKnockOn, type Db, type StatementResult } from "./client";
 
 export type Near = Pick<Entry, "id" | "kind" | "title" | "body" | "due_at" | "scheduled_for"> & { project?: string; score: number };
 export type Embeddable = Pick<Entry, "id" | "kind" | "title" | "body" | "attrs">;
@@ -69,6 +69,30 @@ function statements(op: Op, i: number): string[] {
 
 const transaction = (parts: string[]) => `BEGIN; ${parts.map((s) => `${s};`).join(" ")} COMMIT;`;
 
+/**
+ * What the database says to a change it will never take. The phone lets go of those, so nothing else may be called one:
+ * after any other error it keeps its changes and sends them again.
+ */
+const REFUSED = /forbidden|must conform|couldn't coerce|could not cast|no such field|incorrect arguments/i;
+/** Two requests touched the same thing at once: an edit, say, and the embedding of the one before. */
+const COLLIDED = /transaction conflict|can be retried/i;
+const TRIES = 6;
+
+async function untilClear(run: () => Promise<StatementResult[]>): Promise<StatementResult[]> {
+  for (let n = 1; ; n++) {
+    const results = await run();
+    if (n === TRIES || !results.some((r) => r.error !== undefined && COLLIDED.test(r.error))) return results;
+    await new Promise((resolve) => setTimeout(resolve, 20 * n * (1 + Math.random())));
+  }
+}
+
+/** The errors that say something, without the ones that only follow from them. */
+function causes(results: StatementResult[]): string[] {
+  const errors = results.flatMap((r) => (r.error === undefined ? [] : [r.error]));
+  const real = errors.filter((e) => !isKnockOn(e));
+  return real.length ? real : errors;
+}
+
 const KEYS = "record::id(id) AS key, <string>id AS sid, <string>updated_at AS uts";
 const PULLS = 4;
 function pullSql(cursor: Cursor | null): string {
@@ -90,18 +114,22 @@ export function createStore(db: Db): Store {
       const pull = pullSql(cursor);
       const parts = ops.map(statements);
 
-      let results = await db.run((ops.length ? transaction(parts.flat()) : "") + pull, vars);
+      const save = (sql: string) => untilClear(() => db.run(sql + pull, vars));
+      let results = await save(ops.length ? transaction(parts.flat()) : "");
       const rejected: string[] = [];
-      if (results.slice(0, -PULLS).some((r) => r.error !== undefined)) {
+      const failed = causes(results.slice(0, -PULLS));
+      if (failed.length) {
+        if (!failed.some((e) => REFUSED.test(e))) throw new DbError(failed[0]);
         // One bad change undid the whole batch. Save each on its own, to keep the good ones and name the bad.
-        results = await db.run(parts.map(transaction).join(" ") + pull, vars);
+        results = await save(parts.map(transaction).join(" "));
         let at = 0;
         ops.forEach((op, i) => {
           const size = parts[i].length + 2;
-          const errors = results.slice(at, at + size).flatMap((r) => (r.error === undefined ? [] : [r.error]));
+          const errors = causes(results.slice(at, at + size));
           at += size;
           if (!errors.length) return;
-          console.warn("change refused", op.t, errors.find((e) => !/not executed|aborted/i.test(e)) ?? errors[0]);
+          if (!REFUSED.test(errors[0])) throw new DbError(errors[0]);
+          console.warn("change refused", op.t, errors[0]);
           rejected.push(op.t === "settings" ? "settings" : op.id);
         });
       }

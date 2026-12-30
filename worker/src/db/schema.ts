@@ -75,4 +75,7 @@ DEFINE FIELD OVERWRITE owner       ON settings TYPE string;
 DEFINE FIELD OVERWRITE tz          ON settings TYPE string DEFAULT "UTC";
 DEFINE FIELD OVERWRITE brief_time  ON settings TYPE option<string>;
 DEFINE FIELD OVERWRITE review_time ON settings TYPE option<string>;
+
+-- The first app didn't write down when something was done, only when it last changed. Any later change would lose that.
+UPDATE entry SET attrs.done_at = <string>time::floor(updated_at, 1s) WHERE status = "done" AND attrs.done_at = NONE RETURN NONE;
 `;
