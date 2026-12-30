@@ -1,36 +1,52 @@
+import type { EntrySet, Link } from "./entry";
+
 export type ChangeOp =
   | "created"
   | "updated"
   | "completed"
+  | "dropped"
+  | "deleted"
   | "rescheduled"
   | "reminder_set"
   | "linked"
   | "kind_registered";
 
+/** One thing a message changed. `before` and `after` hold only the fields it touched, which is all undo needs. */
 export type Change = {
   op: ChangeOp;
   entry_id?: string;
-  link_id?: string;
   kind?: string;
   title?: string;
   project?: string;
+  before?: EntrySet;
+  after?: EntrySet;
+  links?: Array<Link & { was: "added" | "removed" }>;
   details?: Record<string, unknown>;
 };
 
-export type Receipt = { changes: Change[]; summary: string };
+/** Native pieces of UI the assistant can draw in the conversation. */
+export type Block =
+  | { type: "list"; title?: string; ids: string[] }
+  | { type: "choices"; options: string[] }
+  | { type: "table"; title?: string; columns: string[]; rows: string[][] }
+  | { type: "stats"; title?: string; items: Array<{ label: string; value: string }> }
+  | { type: "chart"; title?: string; unit?: string; bars: Array<{ label: string; value: number }> }
+  | { type: "timeline"; title?: string; items: Array<{ when: string; text: string }> }
+  | { type: "checklist"; title?: string; items: string[] }
+  | { type: "html"; title?: string; html: string };
+
+export type Receipt = { changes: Change[]; summary: string; blocks?: Block[]; undone?: boolean };
 
 export type Message = {
   id: string;
-  owner: string;
   role: "user" | "assistant";
   content: string;
   receipt?: Receipt;
-  processed: boolean;
-  partial?: boolean;
   model?: string;
+  processed?: boolean;
+  partial?: boolean;
   created_at: string;
+  updated_at?: string;
 };
 
 export type Settings = { tz: string; brief_time?: string; review_time?: string };
-
-export type KindDef = { name: string; description: string; suggested_attrs: string[] };
