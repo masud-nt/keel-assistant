@@ -93,7 +93,9 @@ export function buildContext(p: ContextInput): AssistantContext {
     if (!from || !to) continue;
     if (l.relation === "part_of" && to.kind === "project") {
       projectOf.set(from.id, to);
-      members.set(to.id, [...(members.get(to.id) ?? []), from]);
+      const own = members.get(to.id);
+      if (own) own.push(from);
+      else members.set(to.id, [from]);
     }
     if (l.relation === "attached_to" && from.kind === "image") photos.add(to.id);
   }

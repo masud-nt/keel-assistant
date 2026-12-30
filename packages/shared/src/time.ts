@@ -15,6 +15,7 @@ export type Zone = {
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const p2 = (n: number) => String(n).padStart(2, "0");
 const QUARTER_HOUR = 15 * 60_000;
+const DAY = 86_400_000;
 
 function offsetText(min: number): string {
   const abs = Math.abs(min);
@@ -22,8 +23,8 @@ function offsetText(min: number): string {
 }
 
 function utcParts(ms: number): { date: string; time: string } {
-  const d = new Date(ms);
-  return { date: d.toISOString().slice(0, 10), time: `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}` };
+  const iso = new Date(ms).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
 }
 
 const zones = new Map<string, Zone>();
@@ -45,17 +46,21 @@ export function zoneFor(tz: string): Zone {
   });
   const offsets = new Map<number, number>();
 
-  // Every zone changes its offset on a quarter-hour boundary, so one lookup per quarter hour is exact.
-  const offsetAt = (ms: number): number => {
-    const slot = Math.floor(ms / QUARTER_HOUR);
-    const hit = offsets.get(slot);
+  const lookUp = (at: number): number => {
+    const hit = offsets.get(at);
     if (hit !== undefined) return hit;
-    const at = slot * QUARTER_HOUR;
     const f = Object.fromEntries(format.formatToParts(new Date(at)).map((p) => [p.type, p.value]));
     const local = Date.UTC(+f.year, +f.month - 1, +f.day, +f.hour % 24, +f.minute, +f.second);
     const min = Math.round((local - at) / 60_000);
-    offsets.set(slot, min);
+    offsets.set(at, min);
     return min;
+  };
+  // An offset that is the same at both ends of a day held all day. On the few days when clocks change it is looked up
+  // by the quarter hour, which is where every zone changes.
+  const offsetAt = (ms: number): number => {
+    const day = Math.floor(ms / DAY) * DAY;
+    const start = lookUp(day);
+    return start === lookUp(day + DAY) ? start : lookUp(Math.floor(ms / QUARTER_HOUR) * QUARTER_HOUR);
   };
 
   const zone: Zone = {
@@ -88,12 +93,12 @@ export function isTimeZone(tz: string): boolean {
 const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`);
 
 export function addDays(day: string, n: number): string {
-  return new Date(dayMs(day) + n * 86_400_000).toISOString().slice(0, 10);
+  return new Date(dayMs(day) + n * DAY).toISOString().slice(0, 10);
 }
 
 /** Whole days from `from` to `to` (negative when `to` is earlier). */
 export function dayDiff(from: string, to: string): number {
-  return Math.round((dayMs(to) - dayMs(from)) / 86_400_000);
+  return Math.round((dayMs(to) - dayMs(from)) / DAY);
 }
 
 /** 0 = Sunday … 6 = Saturday. */

@@ -4,7 +4,7 @@
 #   .\wr.ps1 worker whoami
 #   .\wr.ps1 worker secret put AUTH_TOKEN                 (prompts for the value)
 #   $value | .\wr.ps1 worker secret put AUTH_TOKEN        (piped value is forwarded to wrangler's stdin)
-#   .\wr.ps1 tools/gate-sim deploy --var GATE_TZ:Asia/Dhaka
+#   .\wr.ps1 worker deploy --env=""
 [CmdletBinding(PositionalBinding = $false)]
 param(
   [Parameter(Mandatory = $true, Position = 0)][string]$Dir,
