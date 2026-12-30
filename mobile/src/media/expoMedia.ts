@@ -2,7 +2,7 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { prepareImage, type Resizer } from "./prepareImage";
-import type { Picked } from "./useAttachments";
+export type Picked = { uri: string; width: number; height: number };
 
 export const expoResizer: Resizer = async (uri, size, quality) => {
   const ctx = ImageManipulator.manipulate(uri);
