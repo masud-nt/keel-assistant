@@ -4,6 +4,8 @@ A second memory you talk to. Say what's on your plate the way you'd tell a colle
 
 Built for people who run several things at once and don't want another board to maintain.
 
+![Five screens of Keel: the day with its morning brief, a conversation that files three things at once, a task broken into steps, what got finished, and the day in dark mode](docs/images/keel.png)
+
 - **Local-first.** Every screen draws from the phone. Works offline, syncs when it can.
 - **One sentence, several items.** "Call Karim tomorrow at 3, the checkout bug is urgent, and an idea: weekly stock report" becomes an event, an urgent task and an idea, with an undo.
 - **A daily rhythm.** Morning brief, evening review that finds a new day for what's left, reminders, and a real alarm for what's urgent.
