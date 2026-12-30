@@ -1,16 +1,12 @@
 import type { Entry, Link, Message, Op, Settings, SyncResponse } from "@pa/shared";
 import type { Db } from "./client";
 
-export type SyncResult = SyncResponse & {
-  /** Ids of changes the database refused. Sending them again won't help, so the phone lets go of them. */
-  rejected: string[];
-};
 export type Near = Pick<Entry, "id" | "kind" | "title" | "body" | "due_at" | "scheduled_for"> & { project?: string; score: number };
 export type Embeddable = Pick<Entry, "id" | "kind" | "title" | "body" | "attrs">;
 
 export type Store = {
   /** Saves the phone's changes and returns everything newer than the cursor, in one round trip. */
-  sync(owner: string, ops: Op[], cursor: string | null, limit: number): Promise<SyncResult>;
+  sync(owner: string, ops: Op[], cursor: string | null, limit: number): Promise<SyncResponse>;
   unembedded(owner: string, limit: number): Promise<Embeddable[]>;
   setEmbeddings(owner: string, items: Array<{ id: string; embedding: number[] }>): Promise<void>;
   /** The memories closest in meaning. */

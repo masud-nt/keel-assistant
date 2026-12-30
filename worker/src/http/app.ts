@@ -128,9 +128,17 @@ export function createApp(deps: Deps, extend?: (app: Hono<{ Bindings: Env }>) =>
     }
   });
 
-  /** Applies the bundled schema with the Worker's own database login. It takes no input, and running it again is safe. */
+  /**
+   * Applies the bundled schema with the Worker's own database login. Running it again is safe.
+   * `?reembed=1` also makes every embedding again. Needed after changing the embedding model: vectors from two models don't compare.
+   */
   app.post("/admin/migrate", async (c) => {
+    const { owner } = dev(c);
     await deps.migrate(c.env);
+    if (c.req.query("reembed") === "1") {
+      await deps.store(c.env).resetEmbeddings(owner);
+      c.executionCtx.waitUntil(fillEmbeddings(deps, c.env, owner, 20));
+    }
     return c.json({ ok: true });
   });
 
@@ -155,13 +163,15 @@ export function createApp(deps: Deps, extend?: (app: Hono<{ Bindings: Env }>) =>
 }
 
 /** Embeds whatever has no embedding yet: new items, changed ones, and any that failed before. */
-export async function fillEmbeddings(deps: Deps, env: Env, owner: string): Promise<void> {
+export async function fillEmbeddings(deps: Deps, env: Env, owner: string, batches = 1): Promise<void> {
   try {
     const store = deps.store(env);
-    const entries = await store.unembedded(owner, EMBED_BATCH);
-    if (!entries.length) return;
-    const vectors = await deps.embed(env, entries.map(entryText));
-    await store.setEmbeddings(owner, entries.map((e, i) => ({ id: e.id, embedding: vectors[i] })));
+    for (let n = 0; n < batches; n++) {
+      const entries = await store.unembedded(owner, EMBED_BATCH);
+      if (!entries.length) return;
+      const vectors = await deps.embed(env, entries.map(entryText));
+      await store.setEmbeddings(owner, entries.map((e, i) => ({ id: e.id, embedding: vectors[i] })));
+    }
   } catch (e) {
     console.warn("embedding skipped", e instanceof Error ? e.message : e);
   }

@@ -14,6 +14,9 @@ importers:
         specifier: workspace:*
         version: link:../packages/shared
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: '*'
+        version: 5.20261207.1
       '@types/node':
         specifier: ^24
         version: 24.19.4

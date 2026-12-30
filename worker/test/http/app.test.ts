@@ -169,3 +169,20 @@ describe("the rest", () => {
     expect([res.status, await res.json()]).toEqual([500, { error: "internal_error" }]);
   });
 });
+
+describe("POST /admin/migrate", () => {
+  it("makes every embedding again only when asked", async () => {
+    for (let i = 0; i < 40; i++) db.save("me", { t: "entry", id: `e${i}`, set: { kind: "note", title: `n${i}` }, at });
+    await db.store.setEmbeddings("me", Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, embedding: [9] })));
+    const migrate = async (path: string) => {
+      const r = await req(path, { method: "POST", headers: auth });
+      await r.settle();
+      return r.res.status;
+    };
+    expect(await migrate("/admin/migrate")).toBe(200);
+    expect(embedded).toEqual([]);
+    expect(await migrate("/admin/migrate?reembed=1")).toBe(200);
+    expect(embedded.flat()).toHaveLength(40);
+    expect(await db.store.unembedded("me", 100)).toEqual([]);
+  });
+});

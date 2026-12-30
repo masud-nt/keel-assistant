@@ -36,7 +36,9 @@ export function memoryStore() {
     async nearest(owner, _vector, k) {
       return [...entries.values()].filter((e) => e.owner === owner && e.embedding).slice(0, k).map((e) => ({ id: e.id, kind: e.kind, title: e.title, body: e.body, score: 0.9 }));
     },
-    async resetEmbeddings() {},
+    async resetEmbeddings(owner) {
+      for (const e of entries.values()) if (e.owner === owner) delete e.embedding;
+    },
   };
   return { store, entries, links, messages, settings, save };
 }
