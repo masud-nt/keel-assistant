@@ -1,4 +1,7 @@
--- Personal Assistant memory schema (SurrealDB 4). Idempotent: every DEFINE uses OVERWRITE.
+/** The database schema, as text so the Worker can apply it with its own credentials. */
+export const SCHEMA = String.raw`
+-- Keel's memory (SurrealDB 4). Safe to run again: every DEFINE uses OVERWRITE.
+-- created_at accepts the phone's own time, because things are often created offline.
 
 DEFINE TABLE OVERWRITE entry SCHEMAFULL;
 DEFINE FIELD OVERWRITE owner          ON entry TYPE string;
@@ -13,7 +16,7 @@ DEFINE FIELD OVERWRITE remind_at      ON entry TYPE option<datetime>;
 DEFINE FIELD OVERWRITE scheduled_for  ON entry TYPE option<string> ASSERT $value = NONE OR $value = /^\d{4}-\d{2}-\d{2}$/;
 DEFINE FIELD OVERWRITE source_message ON entry TYPE option<string>;
 DEFINE FIELD OVERWRITE embedding      ON entry TYPE option<array<float>>;
-DEFINE FIELD OVERWRITE created_at     ON entry TYPE datetime VALUE $before OR time::now() READONLY;
+DEFINE FIELD OVERWRITE created_at     ON entry TYPE datetime VALUE $before OR $value OR time::now() READONLY;
 DEFINE FIELD OVERWRITE updated_at     ON entry TYPE datetime VALUE time::now();
 DEFINE FIELD OVERWRITE deleted_at     ON entry TYPE option<datetime>;
 
@@ -27,7 +30,7 @@ DEFINE INDEX OVERWRITE entry_body_ft  ON entry FIELDS body  FULLTEXT ANALYZER en
 DEFINE TABLE OVERWRITE link TYPE RELATION FROM entry TO entry SCHEMAFULL;
 DEFINE FIELD OVERWRITE owner      ON link TYPE string;
 DEFINE FIELD OVERWRITE relation   ON link TYPE string ASSERT string::len($value) > 0;
-DEFINE FIELD OVERWRITE created_at ON link TYPE datetime VALUE $before OR time::now() READONLY;
+DEFINE FIELD OVERWRITE created_at ON link TYPE datetime VALUE $before OR $value OR time::now() READONLY;
 DEFINE FIELD OVERWRITE updated_at ON link TYPE datetime VALUE time::now();
 DEFINE FIELD OVERWRITE deleted_at ON link TYPE option<datetime>;
 DEFINE INDEX OVERWRITE link_owner_updated ON link FIELDS owner, updated_at;
@@ -60,11 +63,16 @@ DEFINE FIELD OVERWRITE receipt    ON message TYPE option<object> FLEXIBLE;
 DEFINE FIELD OVERWRITE processed  ON message TYPE bool DEFAULT true;
 DEFINE FIELD OVERWRITE partial    ON message TYPE option<bool>;
 DEFINE FIELD OVERWRITE model      ON message TYPE option<string>;
-DEFINE FIELD OVERWRITE created_at ON message TYPE datetime VALUE $before OR time::now() READONLY;
+DEFINE FIELD OVERWRITE created_at ON message TYPE datetime VALUE $before OR $value OR time::now() READONLY;
+DEFINE FIELD OVERWRITE updated_at ON message TYPE datetime VALUE time::now();
 DEFINE INDEX OVERWRITE message_owner_created ON message FIELDS owner, created_at;
+DEFINE INDEX OVERWRITE message_owner_updated ON message FIELDS owner, updated_at;
+-- Messages from before updated_at existed get one, so they sync.
+UPDATE message SET processed = processed WHERE updated_at = NONE;
 
 DEFINE TABLE OVERWRITE settings SCHEMAFULL;
 DEFINE FIELD OVERWRITE owner       ON settings TYPE string;
 DEFINE FIELD OVERWRITE tz          ON settings TYPE string DEFAULT "UTC";
 DEFINE FIELD OVERWRITE brief_time  ON settings TYPE option<string>;
 DEFINE FIELD OVERWRITE review_time ON settings TYPE option<string>;
+`;

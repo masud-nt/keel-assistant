@@ -1,71 +1,34 @@
-// Applies db/schema.surql to a SurrealDB instance. Node-only (not bundled into the Worker).
-// CLI: pnpm --filter worker db:apply
-//   reads SURREAL_URL, SURREAL_NS, SURREAL_DB, SURREAL_USER, SURREAL_PASS, SURREAL_AUTH_LEVEL ("database" default | "root")
-import { readFileSync } from "node:fs";
+// Applies the schema to a SurrealDB instance from this computer. The deployed Worker can also do it: POST /admin/migrate.
+// Reads SURREAL_URL, SURREAL_NS, SURREAL_DB, SURREAL_USER, SURREAL_PASS and SURREAL_AUTH_LEVEL ("database" by default, or "root").
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
-import { Surreal } from "surrealdb";
+import { createDb, type DbConfig } from "../src/db/client";
+import { SCHEMA } from "../src/db/schema";
 
-export type DbConn = { url: string; ns: string; db: string; user: string; pass: string; authLevel?: "root" | "database" };
-
-const here = dirname(fileURLToPath(import.meta.url));
-export const SCHEMA_PATH = resolve(here, "../db/schema.surql");
-
-/**
- * Applies the (idempotent) schema. Throws on any failed statement.
- * Root users also ensure the namespace + database exist; database users (SurrealDB Earth) apply into the existing one.
- */
-export async function applySchema(conn: DbConn, schema = readFileSync(SCHEMA_PATH, "utf8")): Promise<void> {
-  const db = new Surreal();
-  if (conn.authLevel === "database") {
-    await db.connect(conn.url, {
-      namespace: conn.ns,
-      database: conn.db,
-      authentication: { namespace: conn.ns, database: conn.db, username: conn.user, password: conn.pass },
-    });
-    try {
-      await db.query(schema).collect();
-    } finally {
-      await db.close();
-    }
-    return;
+/** Safe to run again. Root users also get the namespace and database created. */
+export async function applySchema(conn: DbConfig): Promise<void> {
+  const db = createDb(conn);
+  if (conn.authLevel === "root") {
+    for (const name of [conn.ns, conn.db]) if (!/^\w+$/.test(name)) throw new Error(`invalid name: ${name}`);
+    await db.query(`DEFINE NAMESPACE IF NOT EXISTS ${conn.ns}`);
+    await db.query(`DEFINE DATABASE IF NOT EXISTS ${conn.db}`);
   }
-  await db.connect(conn.url, { authentication: { username: conn.user, password: conn.pass } });
-  try {
-    await db.query(`DEFINE NAMESPACE IF NOT EXISTS ${ident(conn.ns)}`).collect();
-    await db.use({ namespace: conn.ns });
-    await db.query(`DEFINE DATABASE IF NOT EXISTS ${ident(conn.db)}`).collect();
-    await db.use({ namespace: conn.ns, database: conn.db });
-    await db.query(schema).collect();
-  } finally {
-    await db.close();
-  }
+  await db.query(SCHEMA);
 }
 
-function ident(name: string): string {
-  if (!/^[A-Za-z0-9_]+$/.test(name)) throw new Error(`invalid identifier: ${name}`);
-  return name;
-}
-
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
-  const need = (k: string) => {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const env = (k: string) => {
     const v = process.env[k];
     if (!v) throw new Error(`missing env ${k}`);
     return v;
   };
-  applySchema({
-    url: need("SURREAL_URL"),
-    ns: need("SURREAL_NS"),
-    db: need("SURREAL_DB"),
-    user: need("SURREAL_USER"),
-    pass: need("SURREAL_PASS"),
+  await applySchema({
+    url: env("SURREAL_URL"),
+    ns: env("SURREAL_NS"),
+    db: env("SURREAL_DB"),
+    user: env("SURREAL_USER"),
+    pass: env("SURREAL_PASS"),
     authLevel: process.env.SURREAL_AUTH_LEVEL === "root" ? "root" : "database",
-  }).then(
-    () => console.log("schema applied"),
-    (e) => {
-      console.error(e);
-      process.exit(1);
-    },
-  );
+  });
+  console.log("schema applied");
 }
