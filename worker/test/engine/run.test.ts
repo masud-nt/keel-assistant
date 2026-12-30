@@ -94,6 +94,23 @@ describe("answer", () => {
     expect(r.actions).toHaveLength(1);
     expect(r.last).toEqual({ e: "error", code: "unavailable" });
   });
+  it("says so when there was too much for one answer, and saves nothing by halves", async () => {
+    const long: CallModel = async function* (_m, _p, { maxTokens }) {
+      yield { text: '{"do":"add","kind":"task","title":"One"}\n{"do":"add","kind":"task","title":"Tw' };
+      yield { usage: { in: 100, out: maxTokens } };
+    };
+    const r = await collect(ask(), long);
+    expect(r.actions).toEqual([{ do: "add", kind: "task", title: "One" }]);
+    expect(r.text).toBe("That was more than fits in one answer, so I stopped after what you see here. Tell me the rest again.");
+    expect(r.last).toMatchObject({ e: "done" });
+  });
+  it("marks a reply that was cut short", async () => {
+    const long: CallModel = async function* (_m, _p, { maxTokens }) {
+      yield { text: "It is a long story, and it" };
+      yield { usage: { in: 100, out: maxTokens } };
+    };
+    expect((await collect(ask(), long)).text).toBe("It is a long story, and it…");
+  });
   it("only allows what fits the job", async () => {
     const plan = await collect(ask({ mode: "plan", text: "" }), says('{"do":"suggest","ref":2,"day":"2026-12-31"}\n{"do":"done","ref":1}\nOk.').call);
     expect(plan.actions).toEqual([{ do: "suggest", id: "bbb", day: "2026-12-31" }]);

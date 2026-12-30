@@ -131,9 +131,12 @@ function readBlock(r: Raw, ids: string[]): Block | undefined {
   }
 }
 
+/** "2", "[1] and [3]", "item 4". Not a title that happens to have a number in it. */
+const NUMBERS = /^(?=.*\d)(?:\d|and|refs?|items?|[\s#[\](),.&])+$/i;
+
 function idsOf(ref: unknown, refs: readonly string[]): string[] {
-  const all = Array.isArray(ref) ? ref : typeof ref === "string" ? ref.split(",") : [ref];
-  const ids = all.map((x) => refs[Number(String(x ?? "").replace(/[^\d]/g, "") || 0) - 1]).filter((x): x is string => !!x);
+  const numbers = (Array.isArray(ref) ? ref : [ref]).flatMap((x) => (NUMBERS.test(String(x)) ? String(x).match(/\d+/g)! : []));
+  const ids = numbers.map((n) => refs[Number(n) - 1]).filter((x): x is string => !!x);
   return [...new Set(ids)];
 }
 

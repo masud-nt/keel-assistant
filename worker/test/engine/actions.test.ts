@@ -13,6 +13,7 @@ describe("readAction", () => {
     expect(read({ do: "done", ref: 2 })).toEqual([{ do: "done", id: "id2" }]);
     expect(read({ do: "done", ref: "[3]" })).toEqual([{ do: "done", id: "id3" }]);
     expect(read({ do: "drop", refs: [1, 2] })).toEqual([{ do: "drop", id: "id1" }, { do: "drop", id: "id2" }]);
+    for (const ref of ["1, 3", "[1] and [3]", "1 and 3", "#1 #3", ["1", "[3]"]]) expect(read({ do: "done", ref }), String(ref)).toEqual([{ do: "done", id: "id1" }, { do: "done", id: "id3" }]);
   });
   it("rejects a number that isn't in the list", () => {
     expect(read({ do: "done", ref: 9 })).toEqual([]);

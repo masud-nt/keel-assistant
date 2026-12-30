@@ -3,6 +3,8 @@ export type Piece = { json: Record<string, unknown> } | { text: string } | { htm
 
 const REF_ONLY = /^\[\d+(?:\s*,\s*\d+)*\]\s*/;
 const REFS = /\s*\[\d+(?:\s*,\s*\d+)*\]/g;
+/** The start of an action on a line of its own. The one before it was never closed. */
+const NEXT_ACTION = /^\s*\{\s*"(?:do|show)"/;
 /** The end of a line that can't be shown yet: spaces, or what may become an item number. */
 const HOLD = /(?:\s*\[[\d,\s]*|\s+)$/;
 
@@ -11,12 +13,20 @@ const HOLD = /(?:\s*\[[\d,\s]*|\s+)$/;
  * Lines that are JSON objects are actions; everything else is the reply. Small models add code fences, bullets,
  * brackets and stray commas around the JSON, so all of those are accepted.
  */
-export function createOutputParser(): { push(chunk: string): Piece[]; end(): Piece[] } {
+export function createOutputParser(): {
+  push(chunk: string): Piece[];
+  /** `limited` means the model was stopped, not finished. An action it was in the middle of is left out then. */
+  end(limited?: boolean): Piece[];
+  /** Whether that happened. */
+  readonly cut: boolean;
+} {
   let buf = "";
   let lineStart = true;
   let mode: "normal" | "thinking" | "html" = "normal";
   let spoken = false;
   let space = "";
+  let limited = false;
+  let cut = false;
 
   function run(final: boolean): Piece[] {
     const out: Piece[] = [];
@@ -81,6 +91,11 @@ export function createOutputParser(): { push(chunk: string): Piece[]; end(): Pie
           buf = buf.slice(lead[0].length);
           const end = objectEnd(buf);
           if (end < 0 && !final) return out;
+          if (end < 0 && limited) {
+            cut = true;
+            buf = "";
+            return out;
+          }
           const json = readObject(end < 0 ? buf : buf.slice(0, end));
           if (json) out.push({ json });
           buf = end < 0 ? "" : buf.slice(end);
@@ -113,11 +128,17 @@ export function createOutputParser(): { push(chunk: string): Piece[]; end(): Pie
       buf += chunk;
       return run(false);
     },
-    end: () => run(true),
+    end(stopped = false) {
+      limited = stopped;
+      return run(true);
+    },
+    get cut() {
+      return cut;
+    },
   };
 }
 
-/** Index just past the object that starts at 0, or -1 while it is unfinished. A line break inside a string ends a broken one. */
+/** Index just past the object that starts at 0, or -1 while it is unfinished. A line break inside a string ends a broken one, and so does the next action. */
 function objectEnd(s: string): number {
   let depth = 0;
   let inString = false;
@@ -130,6 +151,7 @@ function objectEnd(s: string): number {
     } else if (c === '"') inString = true;
     else if (c === "{") depth++;
     else if (c === "}" && --depth === 0) return i + 1;
+    else if (c === "\n" && NEXT_ACTION.test(s.slice(i, i + 40))) return i;
   }
   return -1;
 }

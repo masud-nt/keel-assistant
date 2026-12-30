@@ -46,6 +46,19 @@ describe("reading a model's output", () => {
   it("closes an action that was cut off at the end", () => {
     same('{"do":"add","title":"Send the de', [{ json: { do: "add", title: "Send the de" } }]);
   });
+  it("an action that is never closed doesn't swallow the next ones", () => {
+    const [one, two] = [{ json: { do: "add", title: "One", people: ["Rafi"] } }, { json: { do: "add", title: "Two" } }];
+    same('{"do":"add","title":"One","people":["Rafi"\n{"do":"add","title":"Two"}\nSaved both.', [one, two, { text: "Saved both." }]);
+    same('{"do":"add","title":"One","people":["Rafi"]\n{"do":"add","title":"Two"}\nSaved both.', [one, two, { text: "Saved both." }]);
+    // Objects inside an action may start on a line of their own.
+    same('{"do":"show","show":"timeline","items":[\n{"when":"9:00","text":"a"},\n{"when":"10:00","text":"b"}\n]}\nok', [{ json: { do: "show", show: "timeline", items: [{ when: "9:00", text: "a" }, { when: "10:00", text: "b" }] } }, { text: "ok" }]);
+  });
+  it("drops what was half written when the answer reached its limit", () => {
+    const p = createOutputParser();
+    p.push('{"do":"add","title":"One"}\n{"do":"add","title":"Send the de');
+    expect(p.end(true)).toEqual([]);
+    expect(p.cut).toBe(true);
+  });
   it("hides thinking", () => {
     same('<think>\nI should {"do":"x"}\n</think>\n\n{"do":"a"}\nok', [{ json: { do: "a" } }, { text: "ok" }]);
   });

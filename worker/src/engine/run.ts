@@ -15,8 +15,9 @@ const ALLOWED: Record<Mode, ReadonlySet<Action["do"]>> = {
   steps: new Set(["step"]),
   catchup: new Set(["show"]),
 };
-const MAX_TOKENS: Record<Mode, number> = { chat: 1400, brief: 400, plan: 1200, steps: 400, catchup: 600 };
+const MAX_TOKENS: Record<Mode, number> = { chat: 3000, brief: 400, plan: 1200, steps: 400, catchup: 600 };
 
+const TOO_MUCH = "That was more than fits in one answer, so I stopped after what you see here. Tell me the rest again.";
 const NO_ANSWER = "I couldn't put an answer together for that. Try saying it another way.";
 
 export type AnswerDeps = {
@@ -39,21 +40,31 @@ export async function* answer(req: ChatRequest, deps: AnswerDeps): AsyncGenerato
 
   let failure: unknown;
   for (const model of deps.models) {
+    const maxTokens = MAX_TOKENS[req.mode];
     let usage: Usage | undefined;
     let said = false;
+    let words = "";
     try {
       const parser = createOutputParser();
-      for await (const ev of deps.call(model, prompt, { maxTokens: MAX_TOKENS[req.mode] })) {
+      for await (const ev of deps.call(model, prompt, { maxTokens })) {
         if ("usage" in ev) usage = ev.usage;
         else
           for (const out of toEvents(parser.push(ev.text), refs, req.mode)) {
             said = true;
+            if (out.e === "text") words += out.d;
             yield out;
           }
       }
-      for (const out of toEvents(parser.end(), refs, req.mode)) {
+      const stopped = !!usage && usage.out >= maxTokens;
+      for (const out of toEvents(parser.end(stopped), refs, req.mode)) {
         said = true;
+        if (out.e === "text") words += out.d;
         yield out;
+      }
+      if (stopped && words && !parser.cut) yield { e: "text", d: "…" };
+      else if (stopped && req.mode === "chat") {
+        said = true;
+        yield { e: "text", d: `${words ? "\n\n" : ""}${TOO_MUCH}` };
       }
     } catch (e) {
       console.warn("model failed", model, e instanceof Error ? e.message : e);
