@@ -10,8 +10,10 @@ export type Env = {
   SURREAL_PASS: string;
   /** "database" (default) or "root" (local dev against a root-only server). */
   SURREAL_AUTH_LEVEL?: string;
-  /** Workers AI model id for the assistant loop. */
-  ASSISTANT_MODEL?: string;
-  /** "1" enables X-Owner / X-Model / X-Now headers (local eval only — never set in production). */
+  /** Workers AI models that answer, best first, separated by commas. The next one steps in when one is down. */
+  ASSISTANT_MODELS: string;
+  /** The model that answers messages with photos. */
+  VISION_MODEL: string;
+  /** "1" enables the X-Owner, X-Model and X-Params headers (local evals only, never in production). */
   ALLOW_DEV_OVERRIDES?: string;
 };

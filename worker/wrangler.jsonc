@@ -6,7 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "pa-media" }],
-  "vars": { "OWNER_ID": "me", "SURREAL_NS": "main", "SURREAL_DB": "main", "SURREAL_AUTH_LEVEL": "database", "ASSISTANT_MODEL": "@cf/openai/gpt-oss-120b" },
+  "vars": { "OWNER_ID": "me", "SURREAL_NS": "main", "SURREAL_DB": "main", "SURREAL_AUTH_LEVEL": "database", "ASSISTANT_MODELS": "@cf/google/gemma-4-26b-a4b-it,@cf/zai-org/glm-4.7-flash", "VISION_MODEL": "@cf/google/gemma-4-26b-a4b-it" },
   "observability": { "enabled": true }
   // Secrets (wrangler secret put): AUTH_TOKEN, SURREAL_URL, SURREAL_USER, SURREAL_PASS
 }
