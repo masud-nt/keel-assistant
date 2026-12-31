@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import Animated, { FadeOut, LinearTransition } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
-import { rhythmOf, weekdayOf, type Entry } from "@pa/shared";
+import { dayDiff, isTracked, rhythmOf, trackerOf, weekdayOf, type Entry } from "@pa/shared";
 import { useCore, useData, useDay, useIndex, useNow, useToday, useZone } from "../../core/context";
 import { dayTicks, isOver, minuteOf, nextUp, NIGHT_ENDS, reviewOf, statusLine } from "../../data/derive";
 import { shortDate } from "../../data/format";
@@ -18,6 +18,7 @@ import { DOCK_SPACE, openAssistant } from "../../ui/Dock";
 import { ItemRow } from "../../ui/ItemRow";
 import { useRows } from "../../ui/sheets";
 import { T } from "../../ui/Text";
+import { TrackCard } from "../../track/TrackCard";
 
 const LATE_SHOWN = 3;
 const settle = LinearTransition.duration(220);
@@ -36,7 +37,8 @@ export default function TodayScreen() {
   const row = useRows();
   const prefs = useData((s) => s.prefs);
   const settings = useData((s) => s.settings);
-  const empty = useData((s) => s.entries.size === 0);
+  const entries = useData((s) => s.entries);
+  const empty = entries.size === 0;
   const sync = useData((s) => s.sync.state);
   const pending = useData((s) => s.pending);
   const { allowed, canAsk } = useStore(permission);
@@ -65,6 +67,13 @@ export default function TodayScreen() {
     // Opened from its notification, it would otherwise stay for as long as the page does.
     router.setParams({ brief: undefined });
   };
+
+  const tracked = useMemo(() => {
+    // A timer nobody stopped is no news the next day.
+    const all = [...entries.values()].filter((e) => isTracked(e) && !(trackerOf(e) === "timer" && dayDiff(zone.toLocal(e.updated_at).date, day) > 0));
+    const running = (e: Entry) => Number(trackerOf(e) === "timer");
+    return all.sort((a, b) => running(b) - running(a) || (a.created_at < b.created_at ? -1 : 1));
+  }, [entries, zone, day]);
 
   const list = (items: Entry[], done = false) =>
     items.map((e) => (
@@ -143,9 +152,20 @@ export default function TodayScreen() {
         </>
       ) : null}
 
+      {tracked.length ? (
+        <>
+          <Section title="Keeping track" />
+          <View style={{ gap: 10 }}>
+            {tracked.map((e) => (
+              <TrackCard key={e.id} e={e} />
+            ))}
+          </View>
+        </>
+      ) : null}
+
       {empty ? (
         <Empty icon="reply" title="Tell Keel what's on your plate" text="Say or type it the way you'd tell a colleague. Tasks, meetings, ideas and decisions are sorted for you." action="Start talking" onAction={() => openAssistant({ compose: "1" })} />
-      ) : !next && !rest.length && !today.overdue.length ? (
+      ) : !next && !rest.length && !today.overdue.length && !tracked.length ? (
         <Empty icon="sun" title={today.done.length ? "That's everything for today" : "Nothing planned today"} text={today.upcoming.length ? "Look ahead, or pull something forward." : "Tell Keel what's coming up, and it will show here on the day."} action="See the plan" onAction={() => router.navigate("/plan")} />
       ) : null}
 

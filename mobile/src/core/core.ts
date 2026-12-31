@@ -5,12 +5,14 @@ import { createBrief, type Brief } from "../assistant/brief";
 import { createData, deviceZone, type Data } from "../data/data";
 import { createEdits, type Edits } from "../data/edits";
 import type { LocalPhoto, Storage } from "../data/storage";
+import { createTools, type Tools, type Trial } from "../tool/tools";
 
 export type Core = {
   data: Data;
   edits: Edits;
   assistant: Assistant;
   brief: Brief;
+  tools: Tools;
   /** The connection as it is now: Settings can change it. */
   api(): Api;
   /** Puts a photo on an item. Needs a connection, and changes nothing without one. */
@@ -26,6 +28,10 @@ type Options = {
   /** Asks for a sync soon. */
   schedule?(): void;
   now?(): Date;
+  /** The name of the person whose notes these are. */
+  me?(): string | undefined;
+  /** Tries a small tool out of sight. Without it, tools are kept as they come. */
+  trial?: Trial;
 };
 
 /** Puts the parts together. Tests make one with everything in memory. */
@@ -38,12 +44,13 @@ export function createCore(o: Options): Core {
     const thumb = await o.read(photo.thumb).then((bytes) => o.api().upload(bytes, mime, key)).catch(() => undefined);
     return { key, ...(thumb ? { thumb_key: thumb.key } : {}), mime, width: photo.width, height: photo.height };
   }
-  const assistant = createAssistant({ data, chat: (req, onEvent, signal) => o.api().chat(req, onEvent, signal), upload });
+  const assistant = createAssistant({ data, chat: (req, onEvent, signal) => o.api().chat(req, onEvent, signal), upload, me: o.me });
   return {
     data,
     edits: createEdits(data),
     assistant,
     brief: createBrief({ data, assistant }),
+    tools: createTools({ data, api: o.api, trial: o.trial ?? (async () => []) }),
     api: o.api,
     async attachPhoto(entryId, photo) {
       const file = await upload(photo);

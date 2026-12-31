@@ -1,12 +1,15 @@
 import { View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { isActionable, isClosed, type Entry } from "@pa/shared";
+import { isActionable, isClosed, trackerOf, type Entry } from "@pa/shared";
 import { useActions } from "../../core/actions";
 import { useCore, useData, useIndex } from "../../core/context";
 import { kindName } from "../../data/format";
+import { OwnFields, TypeFields } from "../../item/OwnFields";
+import { ToolCard } from "../../tool/ToolView";
+import { TrackCard } from "../../track/TrackCard";
 import { Checklist } from "../../item/Checklist";
-import { BigPhoto, Facts, Note, Origin, People, Photos, Related } from "../../item/parts";
+import { BigPhoto, Facts, Note, Origin, People, Photos, Related, Seats } from "../../item/parts";
 import { EDGE, useColors } from "../../theme/theme";
 import { EditText, Empty } from "../../ui/bits";
 import { Button, Dot, IconButton } from "../../ui/Button";
@@ -35,7 +38,7 @@ export default function ItemScreen() {
 
 const NOTE: Record<string, { title: string; placeholder: string }> = {
   image: { title: "Text in the photo", placeholder: "Nothing was read from it. Tap to add something." },
-  person: { title: "What to remember", placeholder: "Role, how to reach them, what they care about" },
+  person: { title: "What to remember", placeholder: "What they care about, how you met" },
   decision: { title: "Why", placeholder: "What spoke for it, and what against" },
 };
 
@@ -67,17 +70,21 @@ function Item({ e }: { e: Entry }) {
         )}
         <View style={{ flex: 1 }}>
           <EditText testID="item-title" v="title" value={e.title} required multiline submitBehavior="blurAndSubmit" maxLength={500} accessibilityLabel="Title" onSave={(title) => edits.set(e.id, { title })} />
-          <ProjectLine e={e} />
+          {e.kind === "person" || e.kind === "type" ? <T v="label" c="ink3" style={{ marginTop: 6 }}>{e.attrs?.me ? "You" : kindName(e.kind)}</T> : <ProjectLine e={e} />}
         </View>
       </View>
       {e.kind === "image" ? <BigPhoto e={e} /> : null}
+      {e.kind === "tool" ? <View style={{ marginTop: 18 }}><ToolCard e={e} page /></View> : null}
+      {trackerOf(e) ? <View style={{ marginTop: 18 }}><TrackCard e={e} page /></View> : null}
       <Facts e={e} />
+      {e.kind === "person" ? <Seats e={e} /> : null}
+      {e.kind === "type" ? <TypeFields e={e} /> : e.kind === "image" || e.kind === "tool" ? null : <OwnFields e={e} />}
       <People e={e} />
       <Note e={e} {...NOTE[e.kind]} />
       {doable || e.kind === "idea" ? <Checklist e={e} /> : null}
       {e.kind === "image" ? null : <Photos e={e} />}
       <Related e={e} />
-      {!isActionable(e) && e.kind !== "person" && e.kind !== "image" ? <Button icon="circle" label="Turn it into a task" onPress={() => edits.set(e.id, { kind: "task", status: "open" })} style={{ marginTop: 28, alignSelf: "flex-start" }} small /> : null}
+      {!isActionable(e) && !["person", "image", "type", "tool"].includes(e.kind) && !trackerOf(e) ? <Button icon="circle" label="Turn it into a task" onPress={() => edits.set(e.id, { kind: "task", status: "open" })} style={{ marginTop: 28, alignSelf: "flex-start" }} small /> : null}
       <Origin e={e} />
     </Page>
   );

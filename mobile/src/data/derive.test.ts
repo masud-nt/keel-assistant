@@ -1,5 +1,5 @@
 import { zoneFor, type Entry, type Link } from "@pa/shared";
-import { dayTicks, indexOf, insightsOf, isOver, mentionsOf, nextSlot, nextUp, projectCards, reviewOf, spread, statusLine, todayOf, weekLoad } from "./derive";
+import { dayTicks, indexOf, insightsOf, isOver, mentionsOf, nextSlot, nextUp, projectCards, reviewOf, spread, statusLine, todayOf, weekLoad, monthOf, sortOf } from "./derive";
 
 const zone = zoneFor("Asia/Dhaka");
 const NOW = new Date("2026-12-30T05:00:00Z"); // Wednesday, 11:00 in Dhaka
@@ -155,4 +155,21 @@ describe("reviewOf", () => {
     expect(review("10:00", TODAY, "00:30")).toEqual({ day: TODAY, evening: false });
     expect(review("23:40", TODAY, "00:30")).toEqual({ day: TODAY, evening: true });
   });
+});
+
+describe("monthOf", () => {
+  const e = (p: object) => ({ id: "x", kind: "task", title: "t", status: "open", created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z", ...p }) as Entry;
+  const zone = zoneFor("Asia/Dhaka");
+  const month = (list: Entry[], m = "2026-12") => [...monthOf(new Map(list.map((x) => [x.id, x])), m, "2026-12-30", zone)].map(([d, xs]) => [d.slice(8), xs.map((x) => x.id).join()]).sort();
+  it("has what is planned, what was finished, and every turn of what repeats", () => {
+    expect(month([
+      e({ id: "a", scheduled_for: "2026-12-31" }),
+      e({ id: "b", status: "done", scheduled_for: "2026-12-20", attrs: { done_at: "2026-12-22T05:00:00.000Z" } }),
+      e({ id: "c", kind: "event", status: undefined, due_at: "2026-12-28T10:00:00+06:00", attrs: { repeat: "daily" } }),
+      e({ id: "d", kind: "habit", status: undefined, attrs: { check: { slots: [{ name: "" }], marks: { "2026-12-05": [1], "2026-12-06": [0] } } } }),
+      e({ id: "gone", scheduled_for: "2026-12-31", deleted_at: "x" }),
+    ])).toEqual([["05", "d"], ["22", "b"], ["28", "c"], ["30", "c"], ["31", "c,a"]]);
+    expect(month([e({ id: "c", scheduled_for: "2026-12-30", attrs: { repeat: "weekly:wed" } })], "2027-01")).toEqual([["06", "c"], ["13", "c"], ["20", "c"], ["27", "c"]]);
+  });
+  it("tells sorts apart", () => expect([e({ kind: "event" }), e({ scheduled_for: "2026-12-30", remind_at: "2026-12-30T05:00:00Z" }), e({ remind_at: "2026-12-30T05:00:00Z" }), e({ attrs: { progress: { now: 0, goal: 8, unit: "" } } })].map(sortOf)).toEqual(["event", "task", "reminder", "habit"]));
 });

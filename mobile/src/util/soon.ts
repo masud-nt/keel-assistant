@@ -29,3 +29,20 @@ export function soon(work: () => void, ms: number): Soon {
     },
   };
 }
+
+/** The same, for something that may call without end: it runs once per `ms` at most, and isn't put off by the next call. */
+export function steadily(work: () => void, ms: number): Soon {
+  let waiting = false;
+  const inner = soon(() => {
+    waiting = false;
+    work();
+  }, ms);
+  return {
+    call() {
+      if (waiting) return;
+      waiting = true;
+      inner.call();
+    },
+    stop: inner.stop,
+  };
+}

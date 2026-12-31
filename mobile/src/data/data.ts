@@ -65,7 +65,10 @@ export function createData(deps: Deps) {
         touched.links.add(op.id);
       } else if (op.t === "message") {
         const { t: _, at, ...m } = op;
-        messages.set(op.id, { ...m, created_at: messages.get(op.id)?.created_at ?? at });
+        const was = messages.get(op.id);
+        const { deleted, ...kept } = m;
+        const thread = m.thread ?? was?.thread;
+        messages.set(op.id, { ...kept, ...(thread ? { thread } : {}), ...(deleted ? { content: "", receipt: undefined, deleted_at: at } : {}), created_at: was?.created_at ?? at });
         touched.messages.add(op.id);
       } else touched.settings = { ...touched.settings, ...op.set };
     }

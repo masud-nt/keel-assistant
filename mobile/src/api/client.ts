@@ -65,6 +65,10 @@ export function createApi(cfg: ApiConfig, fetchImpl: FetchLike) {
     upload: async (bytes: ArrayBuffer, mime: string, thumbOf?: string): Promise<{ key: string }> =>
       post(`/upload${thumbOf ? `?thumb_of=${encodeURIComponent(thumbOf)}` : ""}`, bytes, mime, LONG_TIMEOUT),
 
+    /** Has a small tool written, changed or repaired. */
+    tool: (req: { ask: string; html?: string; problems?: string[] }): Promise<{ html: string }> => post("/tool", JSON.stringify(req), "application/json", LONG_TIMEOUT),
+    askForTool: async (question: string): Promise<string> => (await postJson<{ text: string }>("/tool", { question })).text,
+
     transcribe: async (bytes: ArrayBuffer, mime: string): Promise<string> => (await post<{ text: string }>("/transcribe", bytes, mime, LONG_TIMEOUT)).text,
 
     /** Whether the server answers, and which version it runs. */

@@ -41,6 +41,8 @@ export function CheckCircle({ done, tone, size = 23 }: { done: boolean; tone?: "
 }
 
 export type ItemRowProps = {
+  /** What a person does in the project this list is about. */
+  role?: string;
   e: Entry;
   /** The day the surrounding list is about. */
   day: string;
@@ -59,7 +61,7 @@ export type ItemRowProps = {
 };
 
 /** One item in a list. Tap to open, tick to finish, swipe right to finish, swipe left to move, hold for more. */
-export const ItemRow = memo(function ItemRow({ e, day, zone, actions, project, hue, photo, hideProject, onMove, onMenu, back }: ItemRowProps) {
+export const ItemRow = memo(function ItemRow({ e, day, zone, actions, project, hue, photo, hideProject, role, onMove, onMenu, back }: ItemRowProps) {
   const c = useColors();
   const swipe = useRef<SwipeableMethods>(null);
   const closed = isClosed(e);
@@ -96,7 +98,7 @@ export const ItemRow = memo(function ItemRow({ e, day, zone, actions, project, h
     !hideProject && project ? project.title : undefined,
     e.status === "waiting" ? (people.length ? `Waiting on ${people[0]}` : "Waiting") : undefined,
     steps.length ? `${steps.filter((s) => s.done).length}/${steps.length}` : undefined,
-    !doable && !["event", "image"].includes(e.kind) ? kindName(e.kind) : undefined,
+    !doable && !["event", "image"].includes(e.kind) ? role || kindName(e.kind) : undefined,
   ].filter(Boolean);
   const icons: IconName[] = [...(e.attrs?.repeat ? ["repeat" as const] : []), ...(e.remind_at && !closed ? ["bell" as const] : []), ...(photo ? ["image" as const] : [])];
 

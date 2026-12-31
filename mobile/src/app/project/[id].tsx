@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { bucketise, doneAt, isActionable, isClosed, type Entry } from "@pa/shared";
 import { BlockView } from "../../assistant/Blocks";
@@ -20,7 +20,7 @@ import { closeSheet, openSheet } from "../../ui/overlay";
 import { goBack, Page } from "../../ui/Page";
 import { Photo } from "../../ui/Photo";
 import { Press } from "../../ui/Press";
-import { useRows } from "../../ui/sheets";
+import { openProject, useRows } from "../../ui/sheets";
 import { T } from "../../ui/Text";
 
 const DONE_SHOWN = 20;
@@ -49,6 +49,8 @@ function Project({ p }: { p: Entry }) {
   const members = index.membersOf(p.id);
   const hue = c.hues[index.hueOf(p.id)];
   const [showDone, setShowDone] = useState(false);
+  const parent = index.projectOf(p.id);
+  const pickParent = () => openProject(parent?.id, (to) => edits.act([{ do: "edit", id: p.id, project: to && index.projects.find((x) => x.id === to)!.title }]));
 
   const lists = useMemo(() => {
     const b = bucketise(members, today, zone);
@@ -72,7 +74,7 @@ function Project({ p }: { p: Entry }) {
       <View key={title}>
         <Section title={title} count={items.length} late={late} />
         {items.map((e) => (
-          <ItemRow key={e.id} {...row(e)} />
+          <ItemRow key={e.id} {...row(e)} role={(e.attrs?.roles as Record<string, string> | undefined)?.[p.id]} />
         ))}
       </View>
     ) : null;
@@ -96,6 +98,11 @@ function Project({ p }: { p: Entry }) {
           <T v="label" c="ink2" num style={{ marginTop: 4 }}>
             {isClosed(p) ? `Archived. ${summary}` : summary}.
           </T>
+          <Press testID="parent" hitSlop={8} accessibilityLabel={parent ? `Part of ${parent.title}` : "Part of another project"} onPress={() => (parent ? router.push({ pathname: "/project/[id]", params: { id: parent.id } }) : pickParent())} onLongPress={pickParent} style={{ marginTop: 4 }}>
+            <T v="label" c="ink3">
+              {parent ? `Part of ${parent.title}` : "Part of a company?"}
+            </T>
+          </Press>
         </View>
       </View>
 
@@ -109,6 +116,7 @@ function Project({ p }: { p: Entry }) {
       {section("Decisions", lists.decisions)}
       {section("Notes and ideas", lists.notes)}
       {section("People", lists.people)}
+      {section("Belongs to it", members.filter((e) => e.kind === "project"))}
       {lists.photos.length ? (
         <>
           <Section title="Photos" count={lists.photos.length} />

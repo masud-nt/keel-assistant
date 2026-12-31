@@ -21,6 +21,11 @@ const THEMES = [
   { value: "dark", label: "Dark" },
 ] as const;
 
+const VOICES = [
+  { value: "manual", label: "I send it myself" },
+  { value: "conversation", label: "Conversation" },
+] as const;
+
 export default function SettingsScreen() {
   const { data } = useCore();
   const prefs = useData((s) => s.prefs);
@@ -60,6 +65,14 @@ export default function SettingsScreen() {
         <MenuRow icon="bell" label="Before events" value={leadLabel(prefs.lead)} onPress={() => openLead(prefs.lead, (lead) => set({ lead }))} testID="set-lead" />
         <ToggleRow icon="alarm" label="Ring loudly for urgent items" sub="Like an alarm, also when the phone is silent" {...toggle("alarms")} />
         <ToggleRow icon="edit" label="Quick capture" sub="A quiet notification you can write into" {...toggle("capture")} />
+      </Group>
+
+      <Group title="Talking" note={prefs.voice === "conversation" ? "Keel listens, sends when you pause, and listens again. It stops by itself after half a minute of silence." : "Tap the microphone, talk, and tap the arrow to send."}>
+        <View style={{ paddingVertical: 13 }}>
+          <Segments<Prefs["voice"]> options={VOICES} value={prefs.voice} onChange={(voice) => set({ voice })} />
+        </View>
+        {prefs.voice === "conversation" ? <MenuRow icon="hourglass" label="Send after a pause of" value={`${prefs.pause} s`} onPress={() => set({ pause: prefs.pause >= 5 ? 1 : prefs.pause + 1 })} right={null} testID="set-pause" /> : null}
+        {prefs.voice === "conversation" ? <ToggleRow icon="speaker" label="Read answers aloud" value={prefs.aloud} onChange={(aloud) => set({ aloud })} testID="toggle-aloud" /> : null}
       </Group>
 
       <Group title="This phone">

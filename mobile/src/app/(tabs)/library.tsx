@@ -18,8 +18,8 @@ import { useRows } from "../../ui/sheets";
 import { T } from "../../ui/Text";
 
 /** Kinds that have a place of their own elsewhere. */
-const ELSEWHERE = new Set(["project", "preference"]);
-const FIRST = ["note", "idea", "decision", "person", "image", "event", "task"];
+const ELSEWHERE = new Set(["project", "preference", "thread"]);
+const FIRST = ["note", "idea", "decision", "person", "image", "tool", "habit", "event", "task"];
 const PAUSE = 400;
 const COLUMNS = 3;
 
@@ -76,7 +76,8 @@ export default function LibraryScreen() {
   }, [query, api]);
 
   const lines = useMemo(() => {
-    const own = kind ? all.filter((e) => e.kind === kind) : all;
+    // Descriptions of types aren't things of their own. They have a filter for whoever wants to change them.
+    const own = all.filter((e) => (kind ? e.kind === kind : e.kind !== "type"));
     const out: Line[] = [];
     const items = (list: Entry[]) => list.forEach((e) => out.push({ type: "item", key: e.id, e }));
     if (query) {

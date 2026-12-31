@@ -100,7 +100,7 @@ function ProjectTile({ x }: { x: ProjectCard }) {
             {x.next?.title ?? "Nothing open"}
           </T>
           <T v="small" c="ink3" num style={{ marginTop: 3 }}>
-            {[x.next && (due?.text ?? (x.next.scheduled_for === today ? "today" : undefined)), `${x.open} open`].filter(Boolean).join(" · ")}
+            {[index.projectOf(x.project.id)?.title, x.next && (due?.text ?? (x.next.scheduled_for === today ? "today" : undefined)), `${x.open} open`].filter(Boolean).join(" · ")}
           </T>
         </View>
         <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 2, height: 26 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

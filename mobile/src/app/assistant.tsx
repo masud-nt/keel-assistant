@@ -10,8 +10,13 @@ import { suggestionsFor, threadOf, type Suggestion } from "../assistant/thread";
 import { useCore, useData, useDraft, useNow, useToday, useZone } from "../core/context";
 import { minuteOf } from "../data/derive";
 import { EDGE, useColors } from "../theme/theme";
-import { Chip } from "../ui/Button";
+import { openThreads } from "../assistant/Threads";
+import { NEW_THREAD, threadFor } from "../assistant/talk";
+import { Chip, IconButton } from "../ui/Button";
+import { Icon } from "../ui/Icon";
+import type { IconName } from "../ui/icons";
 import { TopBar } from "../ui/Page";
+import { Press } from "../ui/Press";
 import { T } from "../ui/Text";
 
 type Params = { compose?: string; voice?: string; focus?: string; shared?: string };
@@ -21,10 +26,14 @@ export default function AssistantScreen() {
   const { compose, voice, focus, shared } = useLocalSearchParams<Params>();
   const { assistant } = useCore();
   const messages = useData((s) => s.messages);
-  const draft = useDraft();
+  const writing = useDraft();
   const zone = useZone();
   const list = useRef<FlatList>(null);
-  const rows = useMemo(() => threadOf(messages.values(), zone), [messages, zone]);
+  const threadId = useCompose((s) => s.threadId);
+  const thread = useData((s) => (threadId ? s.entries.get(threadId) : undefined));
+  const rows = useMemo(() => threadOf(messages.values(), zone, threadId), [messages, zone, threadId]);
+  // An answer in another conversation shows up there.
+  const draft = writing && messages.get(writing.messageId)?.thread === threadId ? writing : undefined;
   const newest = rows[0]?.type === "message" && !rows[0].message.state ? rows[0].message.id : undefined;
 
   useEffect(() => {
@@ -39,7 +48,8 @@ export default function AssistantScreen() {
   const say = useCallback(
     (words: string) => {
       list.current?.scrollToOffset({ offset: 0, animated: true });
-      void assistant.send({ text: words, focusId: useCompose.getState().focusId });
+      const { focusId, threadId: open } = useCompose.getState();
+      void assistant.send({ text: words, focusId, threadId: threadFor(assistant, open, words) });
     },
     [assistant],
   );
@@ -51,7 +61,7 @@ export default function AssistantScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: c.paper }}>
       <View style={{ zIndex: 1, backgroundColor: c.paper }}>
-        <TopBar title="Keel" icon="close" />
+        <TopBar title={threadId === NEW_THREAD ? "New conversation" : (thread?.title ?? "Keel")} icon="close" right={<IconButton icon="talk" label="Conversations" onPress={openThreads} testID="open-threads" />} />
       </View>
       <KeyboardAvoidingView behavior="translate-with-padding" style={{ flex: 1 }}>
         {rows.length || draft ? (
@@ -79,13 +89,29 @@ export default function AssistantScreen() {
   );
 }
 
+const EXAMPLES: Array<[IconName, string]> = [
+  ["list", "Call Nadia tomorrow at 3, and the invoice is urgent"],
+  ["focus", "I'm boiling eggs, 6 minutes"],
+  ["repeat", "Count my days without coffee"],
+  ["person", "Karim's phone is 01711 000000, he's the CEO of Delta"],
+  ["tool", "Make me a tool that splits a bill"],
+];
+
 function Intro() {
   return (
     <View style={{ flex: 1, justifyContent: "flex-end", paddingHorizontal: EDGE, paddingBottom: 18 }}>
       <T v="title">Say it the way it comes to mind.</T>
       <T c="ink2" style={{ marginTop: 10 }}>
-        One thing or ten, in any order. Keel works out what is a task, a meeting, an idea or a decision, which project it belongs to, and when it should come back to you.
+        One thing or ten, in any order. Keel files it, reminds you, and brings it up in your brief. A few things to try:
       </T>
+      <View style={{ marginTop: 14 }}>
+        {EXAMPLES.map(([icon, text]) => (
+          <Press key={text} sink={0.99} accessibilityLabel={`Try: ${text}`} onPress={() => setText(text)} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 46 }}>
+            <Icon name={icon} size={18} c="ink3" />
+            <T style={{ flex: 1 }}>{text}</T>
+          </Press>
+        ))}
+      </View>
     </View>
   );
 }

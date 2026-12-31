@@ -15,6 +15,7 @@ import { createApi, type Api } from "../api/client";
 import type { FetchLike } from "../api/http";
 import { followDraft, useCompose } from "../assistant/compose";
 import { sqliteStorage, type Sql } from "../data/sqlite";
+import { tryTool } from "../tool/ToolView";
 import { DEFAULT_PREFS, type Prefs } from "../data/storage";
 import { tidyPhotos } from "../media/photos";
 import { ringFor, startNotifications } from "../notify/expo";
@@ -88,6 +89,8 @@ function open(userId: string): { core: Core; close(): void } {
     newId: () => idFromBytes(getRandomBytes(ID_LENGTH)),
     read: (uri) => new File(uri).arrayBuffer(),
     schedule: sending.call,
+    trial: tryTool,
+    me: () => (session.store.getState().account?.user.id === userId ? session.store.getState().account?.user.name : undefined),
   });
   applyPrefs(core.data.get().prefs);
   const unwatch = core.data.store.subscribe((s, before) => {

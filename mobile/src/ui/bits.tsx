@@ -78,7 +78,7 @@ export function Field({ v = "body", style, ref, onContentSizeChange, ...rest }: 
         onContentSizeChange?.(e);
       }}
       {...rest}
-      style={[type[v], { lineHeight: undefined, color: c.ink, padding: 0, minHeight: line }, style, rest.multiline && height ? { height } : undefined]}
+      style={[type[v], { lineHeight: undefined, color: c.ink, padding: 0, minHeight: line }, style, rest.multiline && height && rest.value !== "" ? { height } : undefined]}
     />
   );
 }

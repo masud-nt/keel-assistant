@@ -1,4 +1,4 @@
-import { addDays, bucketise, dayDiff, dayOf, doneAt, isActionable, isClosed, priorityRank, timeOf, type Buckets, type Entry, type Link, type Zone } from "@pa/shared";
+import { addDays, bucketise, byDayOrder, dayDiff, dayOf, doneAt, isActionable, isClosed, nextTurns, priorityRank, timeOf, trackerOf, type Buckets, type Check, type Entry, type Link, type Zone } from "@pa/shared";
 
 type Entries = ReadonlyMap<string, Entry>;
 type Links = ReadonlyMap<string, Link>;
@@ -22,6 +22,8 @@ export type Index = {
   /** Live projects, oldest first. */
   projects: Entry[];
   projectOf(id: string): Entry | undefined;
+  /** People can be in several. */
+  projectsOf(id: string): Entry[];
   membersOf(projectId: string): Entry[];
   photosOf(id: string): Entry[];
   /** Which venture colour a project wears. */
@@ -36,6 +38,7 @@ export const indexOf = lastCall((entries: Entries, links: Links): Index => {
     return e && !e.deleted_at ? e : undefined;
   };
   const project = new Map<string, Entry>();
+  const homes = new Map<string, Entry[]>();
   const members = new Map<string, Entry[]>();
   const photos = new Map<string, Entry[]>();
   const related = new Map<string, Array<{ link: Link; entry: Entry }>>();
@@ -46,6 +49,7 @@ export const indexOf = lastCall((entries: Entries, links: Links): Index => {
     if (!from || !to) continue;
     if (l.relation === "part_of" && to.kind === "project") {
       project.set(from.id, to);
+      push(homes, from.id, to);
       push(members, to.id, from);
     } else if (l.relation === "attached_to" && from.kind === "image") push(photos, to.id, from);
     else {
@@ -60,6 +64,7 @@ export const indexOf = lastCall((entries: Entries, links: Links): Index => {
   return {
     projects: all.filter((p) => !p.deleted_at),
     projectOf: (id) => project.get(id),
+    projectsOf: (id) => homes.get(id) ?? none,
     membersOf: (id) => members.get(id) ?? none,
     photosOf: (id) => photos.get(id) ?? none,
     hueOf: (id) => hue.get(id) ?? 0,
@@ -282,3 +287,32 @@ export const insightsOf = lastCall((entries: Entries, index: Index, now: Date | 
     onTime: { hit, of },
   };
 });
+
+// ---- Month ----------------------------------------------------------------------------------------------------
+
+export type DaySort = "event" | "task" | "reminder" | "habit";
+/** What a day's dot says about an item. A task that only has a reminder is one. */
+export const sortOf = (e: Entry): DaySort => (trackerOf(e) ? "habit" : e.kind === "event" ? "event" : e.remind_at && !e.due_at && !e.scheduled_for ? "reminder" : "task");
+
+/** Everything on each day of a month: what is planned, every turn of what repeats, what was finished, and the habits that were kept. */
+export function monthOf(entries: Entries, month: string, today: string, zone: Zone): Map<string, Entry[]> {
+  const out = new Map<string, Entry[]>();
+  const put = (day: string | undefined, e: Entry) => {
+    if (day?.startsWith(month) && !out.get(day)?.some((x) => x.id === e.id)) out.set(day, [...(out.get(day) ?? []), e]);
+  };
+  const last = `${month}-31`;
+  const now = new Date(zone.toIso(today, "00:00"));
+  for (const e of entries.values()) {
+    if (e.deleted_at) continue;
+    const check = e.attrs?.check as Check | undefined;
+    if (trackerOf(e) === "check") for (const [day, marks] of Object.entries(check!.marks)) if (marks.includes(1)) put(day, e);
+    if (!isActionable(e) || e.status === "dropped") continue;
+    for (const at of finishes(e)) put(zone.toLocal(at).date, e);
+    if (isClosed(e)) continue;
+    put(dayOf(e, zone), e);
+    if (e.attrs?.repeat && last >= today) for (const turn of nextTurns(e, zone, now, last, 0)) put(dayOf(turn, zone), e);
+  }
+  const order = byDayOrder(zone);
+  for (const list of out.values()) list.sort(order);
+  return out;
+}

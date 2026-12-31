@@ -1,4 +1,4 @@
-import { addDays, dayDiff, dayOf, isClosed, priorityRank, timeOf, weekdayOf, type Change, type Entry, type EntrySet, type Zone } from "@pa/shared";
+import { addDays, dayDiff, dayOf, isClosed, priorityRank, timeOf, weekdayOf, type Change, type Entry, type EntrySet, type Zone, fieldLabel, fieldsOf, trackerOf, TRACKERS, trackState } from "@pa/shared";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -101,9 +101,9 @@ export function dueLabel(e: Entry, today: string, zone: Zone): { text: string; l
   return day === today ? undefined : { text: dayName(day, today), late: false };
 }
 
-const KINDS: Record<string, string> = { image: "Photo", preference: "How you like things" };
+const KINDS: Record<string, string> = { image: "Photo", preference: "How you like things", tool: "Mini-app" };
 export const kindName = (kind: string): string => KINDS[kind] ?? kind[0].toUpperCase() + kind.slice(1).replace(/-/g, " ");
-const PLURALS: Record<string, string> = { person: "People", preference: "Preferences", image: "Photos", discussion: "Discussions" };
+const PLURALS: Record<string, string> = { person: "People", preference: "Preferences", image: "Photos", discussion: "Discussions", type: "Own types", tool: "Mini-apps", habit: "Habits" };
 export const kindPlural = (kind: string): string => PLURALS[kind] ?? `${kindName(kind)}s`;
 
 export const repeatLabel = (rule: unknown): string | undefined => {
@@ -121,15 +121,15 @@ const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 =
 export type ChangeLine = { mark: "add" | "done" | "move" | "remind" | "edit" | "remove"; title: string; detail: string };
 
 /** One line of a receipt. */
-export function changeLine(c: Change, today: string, zone: Zone, entry?: Entry): ChangeLine {
-  const line = describeChange(c, today, zone, entry);
-  const said = c.unread?.remind ?? c.unread?.due ?? c.unread?.day;
+export function changeLine(c: Change, today: string, zone: Zone, entry?: Entry, now = new Date()): ChangeLine {
+  const line = describeChange(c, today, zone, entry, now);
+  const said = c.unread?.track ?? c.unread?.remind ?? c.unread?.due ?? c.unread?.day;
   if (!said) return line;
-  const missing = `no ${c.unread?.remind ? "reminder" : "date"}, “${said}” wasn't clear`;
+  const missing = `no ${c.unread?.track !== undefined ? "tracking" : c.unread?.remind ? "reminder" : "date"}, “${said}” wasn't clear`;
   return { ...line, detail: line.detail ? `${line.detail} · ${missing}` : missing[0].toUpperCase() + missing.slice(1) };
 }
 
-function describeChange(c: Change, today: string, zone: Zone, entry?: Entry): ChangeLine {
+function describeChange(c: Change, today: string, zone: Zone, entry: Entry | undefined, now: Date): ChangeLine {
   const title = c.title ?? "Untitled";
   const set: EntrySet = c.after ?? {};
   switch (c.op) {
@@ -140,7 +140,9 @@ function describeChange(c: Change, today: string, zone: Zone, entry?: Entry): Ch
       const bell = entry?.remind_at && zone.toLocal(entry.remind_at);
       const reminder = bell && `reminder ${bell.date === day ? clock(bell.time) : low(whenLabel(entry!.remind_at!, today, zone))}`;
       const brief = entry?.attrs?.brief === true && "in every morning brief";
-      return { mark: "add", title, detail: [what, when, reminder, brief].filter(Boolean).join(" · ") };
+      const own = entry ? fieldsOf(entry).map((f) => `${f.label}: ${f.value}`).join(", ") : "";
+      const state = entry && trackerOf(entry) !== "timer" ? trackState(entry, now, zone) : undefined;
+      return { mark: "add", title, detail: [what, when, reminder, brief, own, state].filter(Boolean).join(" · ") };
     }
     case "setting": {
       const time = c.settings?.after.brief_time ?? c.settings?.after.review_time;
@@ -161,6 +163,15 @@ function describeChange(c: Change, today: string, zone: Zone, entry?: Entry): Ch
     }
     default: {
       const parts: string[] = [];
+      const own = Object.entries(set.attrs ?? {}).filter(([k]) => k.startsWith("f_"));
+      if (own.length) parts.push(own.map(([k, v]) => (v === null ? `${fieldLabel(k)} removed` : `${fieldLabel(k)}: ${String(v)}`)).join(", "));
+      if (set.attrs?.asked) parts.push("changed");
+      if (set.attrs?.roles) parts.push("role added");
+      if (set.attrs?.me) parts.push("that's you");
+      if (set.attrs?.deadline !== undefined) parts.push(set.attrs.deadline ? `${String(set.attrs.deadline)} deadline` : "deadline as it was");
+      if (set.attrs?.ongoing !== undefined) parts.push(set.attrs.ongoing ? "ongoing" : "no longer ongoing");
+      const state = entry && TRACKERS.some((t) => set.attrs?.[t] !== undefined) ? trackState(entry, now, zone) : undefined;
+      if (state) parts.push(state);
       if (set.title) parts.push("renamed");
       if (set.priority !== undefined) parts.push(set.priority ? `priority ${set.priority}` : "normal priority");
       if (set.status) parts.push(set.status === "waiting" ? "waiting" : "open again");

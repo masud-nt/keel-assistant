@@ -85,6 +85,15 @@ export function createEdits(data: Data) {
       return id;
     },
 
+    /** Puts a person in one more project. */
+    seat(id: string, project: string): void {
+      if (!partOf(id).some((l) => l.to === project)) data.apply([{ t: "link", id: data.newId(), from: id, to: project, relation: "part_of", at: at() }]);
+    },
+    unseat(id: string, project: string): void {
+      const time = at();
+      data.apply(partOf(id).filter((l) => l.to === project).map((l): Op => ({ t: "link", id: l.id, from: l.from, to: l.to, relation: l.relation, at: time, deleted: true })));
+    },
+
     /** Puts an item in one project, or in none. */
     assign,
 

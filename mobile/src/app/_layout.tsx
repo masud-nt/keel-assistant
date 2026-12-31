@@ -14,6 +14,7 @@ import { CoreProvider } from "../core/context";
 import { LockGate } from "../lock/LockGate";
 import { whenTapped } from "../notify/expo";
 import { useColors } from "../theme/theme";
+import { ToolLab } from "../tool/ToolView";
 import { SheetHost, ToastHost } from "../ui/overlay";
 
 void SplashScreen.preventAutoHideAsync();
@@ -69,6 +70,7 @@ export default function RootLayout() {
                   <Stack.Screen name="reset" />
                 </Stack.Protected>
               </Stack>
+              <ToolLab />
               <SheetHost />
               <ToastHost />
             </LockGate>

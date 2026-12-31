@@ -30,13 +30,21 @@ export type Prefs = {
   /** Urgent items ring like an alarm. */
   alarms: boolean;
   haptics: boolean;
+  /** "manual": a tap sends what was said. "conversation": a pause does, and then it listens again. */
+  voice: "manual" | "conversation";
+  /** How many seconds of silence end what someone says. */
+  pause: number;
+  /** Answers are read out in a conversation. */
+  aloud: boolean;
+  /** How Plan was last looked at. */
+  plan: "list" | "month";
   /** Local days on which the brief and the review were last opened or dismissed. */
   briefSeen?: string;
   reviewSeen?: string;
   /** Today's brief, so it is written only once. */
   brief?: { day: string; text: string; top: string[] };
 };
-export const DEFAULT_PREFS: Prefs = { theme: "system", lock: false, capture: false, lead: 10, alarms: true, haptics: true };
+export const DEFAULT_PREFS: Prefs = { theme: "system", lock: false, capture: false, lead: 10, alarms: true, haptics: true, voice: "manual", pause: 2, aloud: false, plan: "list" };
 
 export type Snapshot = {
   entries: Entry[];

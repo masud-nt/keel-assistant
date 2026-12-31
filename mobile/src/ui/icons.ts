@@ -63,14 +63,15 @@ import leave from "lucide-react-native/icons/log-out";
 import mail from "lucide-react-native/icons/mail";
 import shield from "lucide-react-native/icons/shield-check";
 import vibrate from "lucide-react-native/icons/vibrate";
+import tool from "lucide-react-native/icons/blocks";
 import undo from "lucide-react-native/icons/undo-2";
 
 export const icons = {
   account, alarm, archive, arrowRight, arrowUp, back, bell, bulb, calendar, calendarDays, camera, chart, check, chevronDown, chevronRight, circle, clock, close, cloudOff, copy, decision, download, edit, flag, focus, folder,
   gear, hourglass, image, key, layers, leave, library, link, list, lock, mail, mic, moon, more, move, note, palette, pause, people, person, phone, play, plus, repeat, reply, retry, search, share, shield, sparkle, speaker, split, stop, sun, sunrise,
-  talk, trash, undo, vibrate,
+  talk, tool, trash, undo, vibrate,
 };
 export type IconName = keyof typeof icons;
 
-const KIND_ICONS: Record<string, IconName> = { task: "circle", event: "calendar", idea: "bulb", note: "note", decision: "decision", person: "person", image: "image", project: "folder", link: "link", discussion: "talk", preference: "sparkle" };
+const KIND_ICONS: Record<string, IconName> = { task: "circle", event: "calendar", idea: "bulb", note: "note", decision: "decision", person: "person", image: "image", project: "folder", link: "link", discussion: "talk", preference: "sparkle", timer: "focus", habit: "repeat", tool: "tool", type: "layers" };
 export const kindIcon = (kind: string): IconName => KIND_ICONS[kind] ?? "note";

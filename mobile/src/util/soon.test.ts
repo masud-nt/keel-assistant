@@ -1,5 +1,5 @@
 import { AppState } from "react-native";
-import { soon } from "./soon";
+import { soon, steadily } from "./soon";
 
 const listen = AppState.addEventListener as jest.Mock;
 const look = (state: "active" | "background") => {
@@ -44,4 +44,19 @@ it("does nothing more once stopped", () => {
   look("background");
   jest.runAllTimers();
   expect(work).not.toHaveBeenCalled();
+});
+
+it("steadily runs in between, however often it is called", () => {
+  jest.useFakeTimers();
+  AppState.currentState = "active";
+  const work = jest.fn();
+  const s = steadily(work, 1000);
+  for (let i = 0; i < 30; i++) {
+    s.call();
+    jest.advanceTimersByTime(100);
+  }
+  expect(work.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(work.mock.calls.length).toBeLessThanOrEqual(3);
+  s.stop();
+  jest.useRealTimers();
 });

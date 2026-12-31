@@ -1,13 +1,15 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { addDays, dayOf, weekdayIndex, type Entry } from "@pa/shared";
-import { useData, useDay, useToday, useZone } from "../../core/context";
-import { weekLoad, type DayLoad } from "../../data/derive";
+import { addDays, dayOf, trackerOf, weekdayIndex, type Entry } from "@pa/shared";
+import { useCore, useData, useDay, useToday, useZone } from "../../core/context";
+import { monthOf, weekLoad, type DayLoad } from "../../data/derive";
 import { dayTitle } from "../../data/format";
 import { EDGE, useColors } from "../../theme/theme";
-import { Section } from "../../ui/bits";
+import { Section, Segments } from "../../ui/bits";
+import { MonthCalendar } from "../../ui/MonthCalendar";
+import { TrackCard } from "../../track/TrackCard";
 import { IconButton } from "../../ui/Button";
 import { DOCK_SPACE } from "../../ui/Dock";
 import { haptic } from "../../ui/haptics";
@@ -19,8 +21,55 @@ import { T } from "../../ui/Text";
 const DAYS = 14;
 type Line = { type: "day"; key: string; day: string; count: number } | { type: "head"; key: string; title: string; count: number } | { type: "item"; key: string; e: Entry; day?: string };
 
+const VIEWS = [
+  { value: "list", label: "List" },
+  { value: "month", label: "Month" },
+] as const;
+
 export default function PlanScreen() {
   const c = useColors();
+  const insets = useSafeAreaInsets();
+  const { data } = useCore();
+  const view = useData((s) => s.prefs.plan);
+  return (
+    <View style={{ flex: 1, backgroundColor: c.paper, paddingTop: insets.top + 10 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: EDGE }}>
+        <T v="display" style={{ flex: 1 }}>
+          Plan
+        </T>
+        <View style={{ width: 168 }}>
+          <Segments<"list" | "month"> options={VIEWS} value={view} onChange={(plan) => data.setPrefs({ plan })} />
+        </View>
+      </View>
+      {view === "month" ? <MonthView /> : <ListView />}
+    </View>
+  );
+}
+
+/** The month, and underneath it whatever is on the day that was tapped. */
+function MonthView() {
+  const insets = useSafeAreaInsets();
+  const zone = useZone();
+  const today = useDay();
+  const entries = useData((s) => s.entries);
+  const row = useRows();
+  const [day, setDay] = useState(today);
+  const list = useMemo(() => monthOf(entries, day.slice(0, 7), today, zone).get(day) ?? [], [entries, day, today, zone]);
+  return (
+    <ScrollView contentContainerStyle={{ paddingHorizontal: EDGE, paddingTop: 16, paddingBottom: insets.bottom + DOCK_SPACE }} showsVerticalScrollIndicator={false}>
+      <MonthCalendar day={day} today={today} onPick={setDay} />
+      <View style={{ flexDirection: "row", alignItems: "center", marginTop: 16, minHeight: 44 }}>
+        <T v="label" style={{ fontWeight: "600", flex: 1 }}>
+          {dayTitle(day, today)}
+        </T>
+        <View style={{ marginRight: -11 }}>{day >= today ? <IconButton icon="plus" size={18} label={`Add to ${dayTitle(day, today)}`} onPress={() => openNewItem({ day })} /> : null}</View>
+      </View>
+      {list.length ? list.map((e) => (trackerOf(e) ? <View key={e.id} style={{ marginBottom: 10 }}><TrackCard e={e} /></View> : <ItemRow key={e.id} {...row(e, day)} />)) : <T c="ink3">Nothing on this day.</T>}
+    </ScrollView>
+  );
+}
+
+function ListView() {
   const insets = useSafeAreaInsets();
   const zone = useZone();
   const today = useDay();
@@ -65,10 +114,7 @@ export default function PlanScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.paper, paddingTop: insets.top + 10 }}>
-      <T v="display" style={{ paddingHorizontal: EDGE }}>
-        Plan
-      </T>
+    <View style={{ flex: 1 }}>
       <WeekStrip week={week} today={today} onPick={jump} />
       <FlashList
         ref={ref}
