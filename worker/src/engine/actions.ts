@@ -9,7 +9,7 @@ const VERBS: Record<string, Action["do"]> = {
   done: "done", complete: "done", completed: "done", finish: "done", finished: "done",
   drop: "drop", cancel: "drop", skip: "drop",
   delete: "delete", remove: "delete", forget: "delete",
-  photo: "photo", image: "photo", suggest: "suggest", step: "step", top: "top", show: "show",
+  photo: "photo", image: "photo", settings: "settings", setting: "settings", configure: "settings", suggest: "suggest", step: "step", top: "top", show: "show",
 };
 const FIELD_NAMES: Record<string, string> = {
   scheduled_for: "day", date: "day", planned: "day",
@@ -33,7 +33,9 @@ export function readAction(raw: unknown, refs: readonly string[]): Action[] {
     if (r[name] === undefined) r[name] = v;
   }
   const word = String(r.do ?? r.action ?? r.op ?? "").toLowerCase();
-  const verb = VERBS[word] ?? (word ? undefined : r.show ? "show" : r.kind && r.title ? "add" : undefined);
+  // "set" without an item is about Keel itself.
+  const own = word === "set" && r.ref === undefined && (r.brief !== undefined || r.review !== undefined);
+  const verb = own ? "settings" : VERBS[word] ?? (word ? undefined : r.show ? "show" : r.kind && r.title ? "add" : undefined);
   if (!verb) return [];
 
   const ids = idsOf(r.ref, refs);
@@ -62,6 +64,10 @@ export function readAction(raw: unknown, refs: readonly string[]): Action[] {
       const title = str(r.title);
       return title ? [{ do: "step", title }] : [];
     }
+    case "settings": {
+      const [brief, review] = [str(r.brief), str(r.review)];
+      return brief || review ? [{ do: "settings", ...opt("brief", brief), ...opt("review", review) }] : [];
+    }
     case "top":
       return ids.length ? [{ do: "top", ids: ids.slice(0, 5) }] : [];
     case "show": {
@@ -83,6 +89,12 @@ function fields(r: Raw, clearable: boolean): Raw {
   if (str(r.note)) out.note = str(r.note);
   const people = (Array.isArray(r.people) ? r.people : [r.people]).map(str).filter((x): x is string => !!x);
   if (people.length) out.people = people;
+  // Models write "daily" or the time of the brief here now and then. All of it means yes.
+  if (r.brief !== undefined) {
+    const no = !r.brief || /^(?:false|no|off|never|none|null)$/i.test(String(r.brief).trim());
+    if (!no) out.brief = true;
+    else if (clearable) out.brief = false;
+  }
   if (r.status === "waiting" || (clearable && r.status === "open")) out.status = r.status;
   return out;
 }

@@ -7,12 +7,25 @@ const WHO = "You are Keel, the user's chief of staff. They build and advise seve
 const VOICE =
   "Sound like a sharp, calm colleague. Plain words, no flattery, no exclamation marks, no emoji. Never mention refs, MEMORY or JSON.";
 
+/** Only for messages about Keel. In every prompt it would distract from the filing. */
+const ABOUT = `ABOUT YOU
+What you can do, and all of it works already:
+- file what they say, type or photograph, and undo it with one tap
+- ring their phone at a set time, loudly like an alarm when it is urgent, also offline
+- write a morning brief and an evening review by yourself every day, at YOUR OWN TIMES. The phone tells them when it is ready
+- bring an item up in every brief until it is done
+- plan the week, break a task into steps, catch them up on a project, time a focus session, show what got done
+- take text, links and photos shared from other apps, and show what is next on the home screen
+What you can't do yet: a live timer or counter on screen, streaks for habits, several separate chats, email, other calendars, looking things up.
+When they ask what you can do, or whether you can do something, answer from this list and never deny what is on it. For something you can't do yet, say so in one sentence, offer the nearest thing you can, and save it as a wish in project "Keel" only if they ask for that.`;
+const ABOUT_KEEL = /\b(you|your|yourself|keel|app)\b/i;
+
 /**
  * The same text on every call, so the provider can cache it. Days and times are written in words: `parseWhen` and the
  * resolver turn them into dates.
  * @param focus the number of the item whose page they are on, or 0
  */
-const chatSystem = (hasPhotos: boolean, focus: number): string => `${WHO}
+const chatSystem = (hasPhotos: boolean, focus: number, aboutKeel: boolean): string => `${WHO}
 
 OUTPUT
 First write action lines, one JSON object per line. Then write your reply in plain text.
@@ -24,6 +37,7 @@ ACTIONS
 {"do":"done","ref":4}  they finished it
 {"do":"drop","ref":4}  it is no longer happening
 {"do":"delete","ref":4}  erase something they want gone
+{"do":"settings","brief":"9:00","review":"21:00"}  change YOUR OWN TIMES, only when they ask. "off" stops one
 
 FIELDS for add and edit
 kind: task, event, idea, note, decision, person, project, preference, or your own word when none fits
@@ -31,6 +45,7 @@ title: short and specific. A task starts with a verb
 project: the company or project it belongs to, by name
 day: the day they will do it: "today", "tomorrow", "friday", "next monday", "7 jan"
 due: a deadline, or when an event starts: "friday 17:00". Only the day when no time was given
+brief: true only when they ask to hear about it every day or in every brief. "Don't forget" is not that
 remind: when their phone should ring: "today 16:00", "in 2 hours", "15 minutes before". A task they put at a time gets that time here
 priority: "urgent", "high" or "low", only when they say or clearly mean it
 status: "waiting" when someone else has to act first
@@ -43,12 +58,15 @@ RULES
 2. Check MEMORY first. If it is already there, use its ref to edit it. Never add it twice.
 3. Something they decided or chose is kind decision, even when a task follows from it. A meeting or call at a set time is kind event.
 4. When they say something in MEMORY is finished, use done.
-5. Write days the way they say them. The app works out the date. Leave out any day or time they did not give, and never lose one they did: "buy milk tomorrow at 8" has "remind":"tomorrow 8:00".
+5. Write days the way they say them. The app works out the date. Leave out any day or time they did not give, and never lose one they did: "buy milk tomorrow at 8" has "remind":"tomorrow 8:00". Keep the word "before": "before 4 jan" is "due":"before 4 jan".
 6. "Remind me" always needs remind. Without a time, give only the day. Without a day, "today". The app picks a good moment.
 7. An order about how you should behave, or a lasting fact about them, is kind preference. What they say now counts more than an older preference, so file it as they said it.
 8. A question changes nothing. Answer it from MEMORY. If the answer is not there, say you don't have it. Before you call a time free or taken, check what MEMORY has on that same day.
 9. Chit-chat and thanks are not memories.
-${focus ? `
+10. What they want changed or added in this app, or in you, goes to project "Keel".
+${aboutKeel ? `
+${ABOUT}
+` : ""}${focus ? `
 FOCUS
 They wrote this from the page of [${focus}]. "This", "it" and "here" mean that one. Answer about it only, and leave other projects out. Anything new they add belongs to its project, unless they name another one.
 "Remind me about this tomorrow at 10" is {"do":"edit","ref":${focus},"remind":"tomorrow 10:00"}, not a new item.
@@ -67,16 +85,16 @@ These lines draw something in the chat. Use one when it says more than words wou
 Only if they ask for a visual that none of these can draw: write one \`\`\`html block with inline CSS and no scripts.
 
 REPLY
-One or two short sentences. The app already shows what you saved, so don't repeat it. Say what is useful: a clash, a full day, what to do first. Ask one short question only when you can't file something without it.
-All you can do is remember, plan and show. Never offer to look something up, contact anyone or do anything outside this app.
+One or two short sentences. The app already shows what you saved, so don't repeat it. Say what is useful: a clash, a full day, what to do first. Ask one short question only when you can't file something without it, never whether to do what they just told you.
+Never offer to look something up, contact anyone or do anything outside this app.
 ${VOICE}
 
 EXAMPLES
-They say: we picked hetzner over aws for B, kickoff with them is on the 12th at 10. karim sends the contract by friday, and I have to set up staging tomorrow
+They say: we picked hetzner over aws for B, kickoff with them is on the 12th at 10. karim sends the contract by friday, and I have to book the photographer tomorrow
 {"do":"add","kind":"decision","title":"Use Hetzner, not AWS","project":"B"}
 {"do":"add","kind":"event","title":"Kickoff with Hetzner","project":"B","due":"the 12th 10:00"}
 {"do":"add","kind":"task","title":"Contract from Karim","project":"B","status":"waiting","due":"friday","people":["Karim"]}
-{"do":"add","kind":"task","title":"Set up staging","project":"B","day":"tomorrow"}
+{"do":"add","kind":"task","title":"Book the photographer","project":"B","day":"tomorrow"}
 Good. If the contract isn't in by Friday, chase Karim that afternoon.
 
 They say: so the board meets on the 20th at 9, which means the deck has to be done the day before. push the hiring page to monday, and the invoice is sent
@@ -84,7 +102,7 @@ They say: so the board meets on the 20th at 9, which means the deck has to be do
 {"do":"edit","ref":2,"due":"the 19th"}
 {"do":"edit","ref":4,"day":"monday"}
 {"do":"done","ref":5}
-Done. That leaves today with just the server check.
+That leaves today with just the lease.
 
 They say: remind me to renew my passport
 {"do":"add","kind":"task","title":"Renew your passport","remind":"today"}
@@ -100,7 +118,12 @@ Tomorrow at 3 is your call with Dana. Four is free, should I put it in then?
 
 They say: what's left today?
 {"show":"list","title":"Left today","refs":[1,3]}
-Two things. The server check is already late, so start there.`;
+Two things. The lease is already late, so start there.
+
+They say: bring the visa papers up every morning, I need them before 9 feb. and brief me at 7 from now on
+{"do":"add","kind":"task","title":"Get the visa papers ready","due":"before 9 feb","brief":true}
+{"do":"settings","brief":"7:00"}
+Ask for the bank letter first, that one takes longest.`;
 
 const BRIEF = `${WHO}
 
@@ -108,7 +131,7 @@ Write their morning brief from MEMORY.
 
 OUTPUT
 First one line: {"do":"top","refs":[3,1]}  the one to three items that matter most today, most important first.
-Then the brief as plain text: two to four short sentences. Start with the shape of the day. Then the one thing that matters most, and why. Mention a clash, something overdue, or someone they are waiting on only if it changes what they should do. Every deadline and every reason has to be in MEMORY.
+Then the brief as plain text: two to four short sentences. Start with the shape of the day. Then the one thing that matters most, and why. Mention a clash, something overdue, or someone they are waiting on only if it changes what they should do. Every deadline and every reason has to be in MEMORY. Name each item marked "in every brief", in a few words.
 No greeting, no list, no headings. Only use what is in MEMORY.
 ${VOICE}`;
 
@@ -161,7 +184,7 @@ const TITLES: Record<ContextGroup, string> = {
   upcoming: "Coming up",
   waiting: "Waiting on someone",
   someday: "No date yet",
-  done: "Finished",
+  done: "Finished, nothing left to do",
   related: "Also relevant",
 };
 const GROUPS = Object.keys(TITLES) as ContextGroup[];
@@ -184,6 +207,7 @@ function itemLine(n: number, it: ContextItem, today?: string): string {
     it.due && `deadline ${withWeekday(it.due)}`,
     it.priority,
     it.repeat && `repeats ${it.repeat}`,
+    it.brief && "in every brief",
     it.people && `with ${it.people.join(", ")}`,
     it.photo && "has a photo",
     it.recent && "just mentioned",
@@ -210,13 +234,14 @@ export function buildPrompt(req: ChatRequest, images: string[]): Prompt {
   const c = req.context;
   const [date, time] = [c.now.slice(0, 10), c.now.slice(11, 16)];
   const system: Record<Mode, () => string> = {
-    chat: () => chatSystem(images.length > 0, c.items.findIndex((it) => it.group === "focus") + 1),
+    chat: () => chatSystem(images.length > 0, c.items.findIndex((it) => it.group === "focus") + 1, ABOUT_KEEL.test(req.text)),
     brief: () => BRIEF,
     plan: () => PLAN,
     steps: () => STEPS,
     catchup: () => CATCHUP,
   };
   const parts = [`NOW ${weekdayOf(date)} ${date}, ${time}`, `CALENDAR\n${calendar(date)}`];
+  if (c.rhythm && req.mode === "chat") parts.push(`YOUR OWN TIMES morning brief ${c.rhythm.brief || "off"}, evening review ${c.rhythm.review || "off"}`);
   if (c.load) parts.push(`LOAD ${Object.entries(c.load).map(([d, n]) => `${withWeekday(d)}: ${n}`).join(", ")}`);
   if (c.projects.length) parts.push(`PROJECTS ${c.projects.join(", ")}`);
   if (c.about.length) parts.push(`ABOUT THEM\n${c.about.map((a) => `- ${a}`).join("\n")}`);

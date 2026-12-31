@@ -56,3 +56,15 @@ describe("readAction", () => {
     expect(show({ show: "hologram" })).toBeUndefined();
   });
 });
+
+describe("the brief and Keel's settings", () => {
+  it("reads both", () => {
+    expect(read({ do: "edit", ref: 1, brief: true })).toEqual([{ do: "edit", id: "id1", brief: true }]);
+    expect(read({ do: "add", kind: "task", title: "x", brief: "true" })).toEqual([{ do: "add", kind: "task", title: "x", brief: true }]);
+    for (const brief of ["daily", "every day", "08:00", "yes"]) expect(read({ do: "edit", ref: 1, brief }), brief).toEqual([{ do: "edit", id: "id1", brief: true }]);
+    expect(read({ do: "edit", ref: 1, brief: "off" })).toEqual([{ do: "edit", id: "id1", brief: false }]);
+    expect(read({ do: "settings", brief: "9:00" })).toEqual([{ do: "settings", brief: "9:00" }]);
+    expect(read({ do: "set", review: "off" })).toEqual([{ do: "settings", review: "off" }]);
+  });
+  it("without a time there is nothing to set", () => expect(read({ do: "settings" })).toEqual([]));
+});
