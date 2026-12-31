@@ -1,5 +1,6 @@
 import type { Action, ChatRequest, ContextItem, Mode, StreamEvent } from "@pa/shared";
 import { readAction } from "./actions";
+import { withoutClaims } from "./claims";
 import { createOutputParser, type Piece } from "./parse";
 import { buildPrompt, type Prompt } from "./prompt";
 
@@ -9,7 +10,7 @@ export type CallModel = (model: string, prompt: Prompt, opts: { maxTokens: numbe
 
 /** What each job may do. Anything else a model writes is ignored. */
 const ALLOWED: Record<Mode, ReadonlySet<Action["do"]>> = {
-  chat: new Set(["add", "edit", "done", "drop", "delete", "photo", "show"]),
+  chat: new Set(["add", "edit", "done", "drop", "delete", "photo", "settings", "show"]),
   brief: new Set(["top"]),
   plan: new Set(["suggest"]),
   steps: new Set(["step"]),
@@ -30,6 +31,8 @@ export type AnswerDeps = {
   extra?: ContextItem[];
 };
 
+const CHANGES: ReadonlySet<Action["do"]> = new Set(["add", "edit", "done", "drop", "delete", "settings"]);
+
 /** Answers one request as a stream of actions and text. It reads and writes no data: the phone applies the actions. */
 export async function* answer(req: ChatRequest, deps: AnswerDeps): AsyncGenerator<StreamEvent> {
   const started = Date.now();
@@ -46,17 +49,28 @@ export async function* answer(req: ChatRequest, deps: AnswerDeps): AsyncGenerato
     let words = "";
     try {
       const parser = createOutputParser();
+      const claims = withoutClaims();
+      let acted = false;
+      const checked = (events: StreamEvent[]): StreamEvent[] =>
+        events.flatMap((e) => {
+          if (e.e === "action" && CHANGES.has(e.action.do)) acted = true;
+          if (e.e !== "text" || !acted) return [e];
+          const d = claims.push(e.d);
+          return d ? [{ e: "text", d }] : [];
+        });
       for await (const ev of deps.call(model, prompt, { maxTokens })) {
         if ("usage" in ev) usage = ev.usage;
         else
-          for (const out of toEvents(parser.push(ev.text), refs, req.mode)) {
+          for (const out of checked(toEvents(parser.push(ev.text), refs, req.mode))) {
             said = true;
             if (out.e === "text") words += out.d;
             yield out;
           }
       }
       const stopped = !!usage && usage.out >= maxTokens;
-      for (const out of toEvents(parser.end(stopped), refs, req.mode)) {
+      const rest = checked(toEvents(parser.end(stopped), refs, req.mode));
+      const held = claims.end();
+      for (const out of held ? [...rest, { e: "text", d: held } as StreamEvent] : rest) {
         said = true;
         if (out.e === "text") words += out.d;
         yield out;

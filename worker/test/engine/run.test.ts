@@ -39,6 +39,11 @@ const collect = async (req: ChatRequest, call: CallModel, more: object = {}) => 
 };
 
 describe("answer", () => {
+  it("says nothing about its own work once it has done some, but answers questions about it", async () => {
+    const r = await collect(ask(), says('{"do":"edit","ref":2,"remind":"9:00"}\nI\'ve set a reminder. The deck comes first.').call);
+    expect(r.text.trim()).toBe("The deck comes first.");
+    expect((await collect(ask(), says("Your reminder is set for 9. Anything else?").call)).text).toBe("Your reminder is set for 9. Anything else?");
+  });
   it("streams actions with real ids, then the reply", async () => {
     const r = await collect(ask(), says('{"do":"done","ref":1}\nNice. The server is next.').call);
     expect(r.actions).toEqual([{ do: "done", id: "aaa" }]);
