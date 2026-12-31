@@ -1,5 +1,6 @@
 import type { Entry, Link, Priority } from "./entry";
-import { bucketise, dayOf, doneAt, isActionable, isClosed, timeOf } from "./logic";
+import { bucketise, dayOf, doneAt, inEveryBrief, isActionable, isClosed, timeOf } from "./logic";
+import { rhythmOf, type Settings } from "./message";
 import { search } from "./search";
 import { cut } from "./text";
 import { addDays, dayDiff, localNow, type Zone } from "./time";
@@ -22,6 +23,8 @@ export type ContextItem = {
   due?: string;
   priority?: Priority;
   repeat?: string;
+  /** Named in every morning brief until it is done. */
+  brief?: true;
   people?: string[];
   note?: string;
   photo?: true;
@@ -40,6 +43,8 @@ export type AssistantContext = {
   /** Standing preferences the user has asked to be remembered. */
   about: string[];
   turns: Turn[];
+  /** When Keel comes by itself. "" is never. */
+  rhythm?: { brief: string; review: string };
   /** Open items per day for the coming week (planning only). */
   load?: Record<string, number>;
   /** Open items left out to keep this short. */
@@ -72,6 +77,7 @@ export type ContextInput = {
   now: Date;
   /** The item or project on screen. */
   focusId?: string;
+  settings?: Settings;
   /** Items touched by the last messages. */
   recentIds?: string[];
 };
@@ -122,6 +128,7 @@ export function buildContext(p: ContextInput): AssistantContext {
     }
     if (e.priority && e.priority !== "normal") it.priority = e.priority;
     if (typeof e.attrs?.repeat === "string") it.repeat = clip(e.attrs.repeat, 40);
+    if (inEveryBrief(e)) it.brief = true;
     const people = Array.isArray(e.attrs?.people) ? e.attrs.people.filter((x: unknown): x is string => typeof x === "string" && !!x) : [];
     if (people.length) it.people = people.slice(0, 5).map((x) => clip(x, 60));
     if (recent.has(e.id)) it.recent = true;
@@ -173,7 +180,7 @@ export function buildContext(p: ContextInput): AssistantContext {
     addGroup("overdue", buckets.overdue);
     addGroup("upcoming", buckets.upcoming.filter((e) => dayOf(e, zone)! <= horizon));
     addGroup("waiting", buckets.waiting);
-    addGroup("someday", [...buckets.someday].sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1)));
+    addGroup("someday", [...buckets.someday].sort((a, b) => Number(inEveryBrief(b)) - Number(inEveryBrief(a)) || (a.updated_at < b.updated_at ? 1 : -1)));
     if (mode !== "brief") addGroup("done", buckets.done);
   }
   if (mode === "chat") {
@@ -203,6 +210,7 @@ export function buildContext(p: ContextInput): AssistantContext {
     }
     context.load = load;
   }
+  if (p.settings) context.rhythm = rhythmOf(p.settings);
   if (hidden) context.hidden = hidden;
   return context;
 }

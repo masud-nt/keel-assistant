@@ -7,6 +7,8 @@ const NEVER_ACTIONABLE = new Set(["project", "image", "preference"]);
 const REFERENCE = new Set(["person", "idea", "decision", "note", "link", "discussion"]);
 
 export const isDated = (e: Pick<Entry, "scheduled_for" | "due_at" | "remind_at">): boolean => !!(e.scheduled_for || e.due_at || e.remind_at);
+/** Whether the morning brief names it every day. */
+export const inEveryBrief = (e: Pick<Entry, "attrs" | "status">): boolean => e.attrs?.brief === true && !isClosed(e);
 export const isClosed = (e: Pick<Entry, "status">): boolean => e.status === "done" || e.status === "dropped";
 
 /** Something the user could do or attend, whether or not it is finished. */

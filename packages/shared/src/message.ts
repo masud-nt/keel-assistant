@@ -9,6 +9,7 @@ export type ChangeOp =
   | "rescheduled"
   | "reminder_set"
   | "linked"
+  | "setting"
   | "kind_registered";
 
 /** One thing a message changed. `before` and `after` hold only the fields it touched, which is all undo needs. */
@@ -22,6 +23,7 @@ export type Change = {
   after?: EntrySet;
   links?: Array<Link & { was: "added" | "removed" }>;
   details?: Record<string, unknown>;
+  settings?: { before: Partial<Settings>; after: Partial<Settings> };
   /** What couldn't be read as a day or time, word for word, so nobody counts on it: {remind: "when she lands"}. */
   unread?: Partial<Record<"day" | "due" | "remind", string>>;
 };

@@ -24,6 +24,9 @@ const RANGE = /\b(\d{1,2})((?::\d{2})?) ?([ap]m)?(?: ?[-\u2013] ?| to | until | 
 const DAYS_OF_MONTH = new RegExp(`\\b${NTH}(?: ?[-\\u2013] ?| to )${NTH} (?=(?:of )?${MONTH})`);
 const HOUR = new RegExp(`\\b(?:at|by|before|around|about|until|till|from) (\\d{1,2})(?: ?o'?clock)?\\b(?! ?(?:of\\b|${MONTH}))`);
 
+/** "Before friday" is thursday at the latest. "Before the end of the month" already is a last day. */
+const BEFORE = /^(?:any ?time |some ?time )?before (?!(?:the )?end\b)(.+)$/i;
+
 /** Whether the words name a time on the clock. "Tomorrow morning" doesn't. */
 export const namesTime = (text: string, now: string): boolean => !!parseWhen(text.toLowerCase().replace(PART, " "), now)?.time;
 
@@ -47,6 +50,15 @@ const monthOf = (y: number, m: number) => ({ y: y + Math.floor((m - 1) / 12), m:
  */
 export function parseWhen(value: unknown, now: string, timeOnlyDay?: string): When | undefined {
   if (typeof value !== "string") return undefined;
+  const limit = BEFORE.exec(value.trim());
+  const w = readWhen(value, now, timeOnlyDay) ?? (limit ? readWhen(limit[1], now, timeOnlyDay) : undefined);
+  if (!limit || !w || w.time) return w;
+  const today = now.split(" ")[0];
+  const eve = addDays(w.date, -1);
+  return { date: eve < today ? today : eve };
+}
+
+function readWhen(value: string, now: string, timeOnlyDay?: string): When | undefined {
   const [today, clock] = now.split(" ");
   let text = value.trim();
   // "Tuesday 6 Jan": the date counts, not the weekday, which is where the slip usually is.

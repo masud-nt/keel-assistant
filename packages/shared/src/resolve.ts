@@ -1,7 +1,7 @@
 import type { Action } from "./actions";
 import { applySet, type Attrs, type Entry, type EntrySet, type Link, type Relation } from "./entry";
 import { canonicalRepeat, completionPatch, dayOf, isClosed, nextOccurrence } from "./logic";
-import type { Change, ChangeOp } from "./message";
+import { rhythmOf, type Change, type ChangeOp, type Settings } from "./message";
 import { findByName, sameNameInShort, sameTitle } from "./names";
 import type { Op } from "./sync";
 import { cut } from "./text";
@@ -22,11 +22,16 @@ export type World = {
   photos?: string[];
   /** The item or project whose page the message was written on. */
   focusId?: string;
+  settings?: Settings;
 };
 
 type AddAction = Extract<Action, { do: "add" }>;
 type EditAction = Extract<Action, { do: "edit" }>;
 type PhotoAction = Extract<Action, { do: "photo" }>;
+type SettingsAction = Extract<Action, { do: "settings" }>;
+
+/** "At briefing time", "in the morning brief". */
+const BRIEF = /\b(?:(?:at|in|with|during|on) )?(?:the |my )?(?:morning |daily )?brief(?:ing)?s?(?: time)?\b/i;
 
 const KIND_NAMES: Record<string, string> = {
   todo: "task", "to-do": "task", action: "task", meeting: "event", appointment: "event", contact: "person",
@@ -52,6 +57,7 @@ export function createResolver(w: World) {
   for (const l of w.links) if (!l.deleted_at) links.set(l.id, l);
 
   const at = w.now.toISOString();
+  let settings = w.settings;
   const said = w.written ?? w.now;
   const { date: today, time: clock } = w.zone.toLocal(said);
   const saidAt = `${today} ${clock}`;
@@ -169,6 +175,40 @@ export function createResolver(w: World) {
     const l = w.zone.toLocal(iso);
     return w.zone.toIso(addDays(l.date, days), l.time);
   };
+  /**
+   * "Every day at briefing time" pins an item to the brief. With one day named, it rings then.
+   * A task isn't repeated just because it should be brought up every day.
+   */
+  function withBrief<A extends AddAction | EditAction>(a: A): A {
+    if (typeof a.remind !== "string" || !BRIEF.test(a.remind)) return a;
+    const rest = a.remind.replace(BRIEF, " ").replace(/\b(?:daily|every|each|always|day|morning|at|in|on|for)\b/gi, " ").trim();
+    if (rest && !/\b(?:daily|every|each|always)\b/i.test(a.remind)) return { ...a, remind: a.remind.replace(BRIEF, ` at ${rhythmOf(settings ?? { tz: w.zone.tz }).brief || "08:00"}`) };
+    return { ...a, brief: true, remind: undefined, ...(a.repeat === "daily" ? { repeat: undefined } : {}) };
+  }
+
+  /** Changes when Keel comes by itself. */
+  function configure(a: SettingsAction): Change | null {
+    let last: Change | null = null;
+    for (const [key, title, words] of [["brief_time", "Morning brief", a.brief], ["review_time", "Evening review", a.review]] as const) {
+      const time = words && timeOfDay(words, key === "review_time");
+      if (time === undefined || !words) continue;
+      const now = rhythmOf(settings ?? { tz: w.zone.tz })[key === "brief_time" ? "brief" : "review"];
+      if (time === now) continue;
+      settings = { ...(settings ?? { tz: w.zone.tz }), [key]: time };
+      ops.push({ t: "settings", set: { [key]: time }, at });
+      last = note({ op: "setting", title, settings: { before: { [key]: now }, after: { [key]: time } } });
+    }
+    return last;
+  }
+  /** "9", "at 9:30", "8 pm" or "off", which is "". An evening hour is meant when it is about the evening. */
+  function timeOfDay(words: string, evening: boolean): string | undefined {
+    const text = words.trim().toLowerCase();
+    if (/^(?:off|never|none|no|stop)$/.test(text)) return "";
+    const time = parseWhen(/^\d{1,2}(?: |$)/.test(text) && !/[ap]m/.test(text) ? `at ${text}` : text, today)?.time;
+    const late = evening && time && time < "12:00" && !/am|morning/.test(text);
+    return late ? `${Number(time.slice(0, 2)) + 12}${time.slice(2)}` : time;
+  }
+
   /** The next good moment today that is an hour or more away. */
   const laterToday = () => {
     const free = w.zone.toLocal(said.getTime() + HOUR);
@@ -185,7 +225,7 @@ export function createResolver(w: World) {
     const title = given.title?.trim();
     if (!title) return null;
     const kind = canonicalKind(given.kind);
-    const a = placeTime(given, kind);
+    const a = placeTime(withBrief(given), kind);
     const day = parseWhen(a.day, saidAt)?.date;
     const due = dueIso(a.due, day);
     const own = day ?? (due && w.zone.toLocal(due).date);
@@ -196,7 +236,9 @@ export function createResolver(w: World) {
         : kind === "project"
           ? live(kind).find((e) => sameNameInShort(e.title, title))
           : kind === "task"
-            ? live(kind).find((e) => !isClosed(e) && sameTitle(e.title, title) && sameProject(e.id, a.project) && !clashes(e, own, due, remind))
+            ? here && here.kind === kind && !isClosed(here) && sameTitle(here.title, title)
+              ? here
+              : live(kind).find((e) => !isClosed(e) && sameTitle(e.title, title) && sameProject(e.id, a.project) && !clashes(e, own, due, remind))
             : undefined;
     if (twin) return edit({ ...a, do: "edit", id: twin.id, title: undefined, kind: undefined });
 
@@ -212,6 +254,7 @@ export function createResolver(w: World) {
 
     const attrs: Attrs = {};
     if (a.people?.length) attrs.people = a.people;
+    if (a.brief) attrs.brief = true;
     if (a.repeat) Object.assign(attrs, startRepeat(a.repeat, set));
     if (Object.keys(attrs).length) set.attrs = attrs;
 
@@ -230,6 +273,7 @@ export function createResolver(w: World) {
   function clashes(e: Entry, day: string | undefined, due: string | undefined, remind: string | undefined): boolean {
     const [now, next] = [dayOf(e, w.zone), day ?? (remind && w.zone.toLocal(remind).date)];
     if (now && now < today) return false;
+    if (due && e.due_at && Date.parse(due) === Date.parse(e.due_at) && !remind) return false;
     return !!(now && next && now !== next) || !!(e.remind_at && remind && Date.parse(e.remind_at) !== Date.parse(remind)) || !!(due && timed(due) && e.due_at && timed(e.due_at) && Date.parse(due) !== Date.parse(e.due_at));
   }
   const timed = (iso: string) => w.zone.toLocal(iso).time !== "23:59";
@@ -257,7 +301,7 @@ export function createResolver(w: World) {
   function edit(given: EditAction): Change | null {
     const e = entries.get(given.id);
     if (!e || e.deleted_at) return null;
-    const a = placeTime(given, given.kind ? canonicalKind(given.kind) : e.kind);
+    const a = placeTime(withBrief(given), given.kind ? canonicalKind(given.kind) : e.kind);
     const set: EntrySet = {};
     const put = <K extends "title" | "kind" | "status" | "priority" | "due_at" | "remind_at" | "scheduled_for" | "body">(k: K, v: EntrySet[K]) => {
       if ((v ?? null) !== (e[k] ?? null)) set[k] = v;
@@ -319,6 +363,7 @@ export function createResolver(w: World) {
       const pinned = canonicalRepeat(a.repeat, dayOf(applySet(e, e.id, set, at), w.zone) ?? today);
       if (pinned) attrs.repeat = pinned;
     }
+    if (a.brief !== undefined) attrs.brief = a.brief || null;
     if (a.people?.length) {
       const have = Array.isArray(e.attrs?.people) ? (e.attrs.people as string[]) : [];
       attrs.people = [...new Set([...have, ...a.people])];
@@ -403,6 +448,8 @@ export function createResolver(w: World) {
           return close(a.id, a.do);
         case "photo":
           return photo(a);
+        case "settings":
+          return configure(a);
         default:
           return null;
       }
@@ -472,6 +519,7 @@ export function undoOps(changes: Change[], world: { entries: Iterable<Entry>; li
       }
       ops.push({ t: "link", ...l, at, deleted: added, cause: "undo" });
     }
+    if (c.settings) ops.push({ t: "settings", set: c.settings.before, at });
     if (!c.entry_id) continue;
     const e = now.get(c.entry_id);
     if (!e) continue;
@@ -518,6 +566,8 @@ export function summarise(changes: Change[]): string {
   count("Finished", "completed");
   count("Dropped", "dropped");
   count("Deleted", "deleted");
+  const settings = changes.filter((c) => c.op === "setting").length;
+  if (settings) parts.push(`${parts.length ? "changed" : "Changed"} ${settings === 1 ? "a setting" : `${settings} settings`}`);
   return parts.join(", ");
 }
 

@@ -386,3 +386,16 @@ describe("moving things", () => {
     expect(run([{ do: "edit", id: loose.id, due: "saturday" }], [loose]).by("c").due_at).toBe("2027-01-02T23:59:00+06:00");
   });
 });
+
+it("knows a task by its deadline, also when it is planned for another day", () => {
+  const deck = entry({ title: "Prepare investor deck", scheduled_for: "2027-01-02", due_at: "2027-01-05T18:00:00+06:00" });
+  const w = run([{ do: "add", kind: "task", title: "Prepare investor deck", due: "tuesday 18:00" }], [deck]);
+  expect(w.live).toHaveLength(1);
+  expect(w.by("Prepare investor deck").scheduled_for).toBe("2027-01-02");
+});
+it("means the item on screen when it is named again there", () => {
+  const deck = entry({ title: "Prepare investor deck", scheduled_for: "2027-01-02" });
+  const w = run([{ do: "add", kind: "task", title: "Prepare investor deck", remind: "tomorrow 10:00" }], [deck], [], { focusId: deck.id });
+  expect(w.live).toHaveLength(1);
+  expect(w.by("Prepare investor deck")).toMatchObject({ id: deck.id, remind_at: "2026-12-31T10:00:00+06:00" });
+});

@@ -12,6 +12,8 @@ type Fields = {
   note?: string;
   repeat?: string | null;
   people?: string[];
+  /** Named in every morning brief until it is done. */
+  brief?: boolean;
   status?: Extract<EntryStatus, "open" | "waiting">;
 };
 
@@ -28,4 +30,6 @@ export type Action =
   | { do: "step"; title: string }
   /** Morning brief: what matters most today, in order. */
   | { do: "top"; ids: string[] }
+  /** Keel's own settings: a time of day, or "off". */
+  | { do: "settings"; brief?: string; review?: string }
   | { do: "show"; block: Block };
