@@ -1,8 +1,10 @@
 {
-  "name": "personal-assistant",
+  "name": "keel-assistant",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@10.30.3",
   "scripts": {
+    "cf": "node worker/scripts/cf.mjs",
     "test": "pnpm -r test"
   }
 }

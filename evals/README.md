@@ -16,7 +16,7 @@ pnpm --filter evals test
 This uses your free Workers AI allowance: about 18 neurons per case on Gemma, up to 100 on the largest models. The run prints what it used.
 
 1. `worker\.dev.vars` needs `ALLOW_DEV_OVERRIDES=1` and `AUTH_TOKEN=devtoken` (see `worker\.dev.vars.example`).
-2. Start the server: `.\wr.ps1 worker dev --port 8787`. The models run at Cloudflare, everything else on this computer.
+2. Start the server: `pnpm --filter worker dev`. The models run at Cloudflare, everything else on this computer.
 3. In `evals\`:
    ```powershell
    npx tsx run.ts --models @cf/google/gemma-4-26b-a4b-it --parallel 4 --tag my-change --show
@@ -25,4 +25,4 @@ This uses your free Workers AI allowance: about 18 neurons per case on Gemma, up
    - `--show` prints what the model wrote in every case that wasn't perfect.
    - Results are kept in `results/`, which isn't in git.
 
-What came out so far: `docs/notes/model-eval.md`.
+What came out so far: [the model comparison](../docs/notes/model-eval.md).
