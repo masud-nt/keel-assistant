@@ -19,6 +19,10 @@ becomes a call with a time, an urgent task and an idea, each in its project.
 - **Captures** text, voice, photos and anything shared from another app
 - **Organises** tasks, events, ideas, decisions, notes and people by project
 - **Keeps a daily rhythm:** a morning brief, and an evening review that finds a new day for what's left
+- **Bends to what you need:** any fact as a field of its own, your own sorts of things, people with a role in each company
+- **Keeps track, live on screen:** timers, days without something, habits and medicine, spending, goals
+- **Builds small tools on the spot.** "Split this bill between five of us" becomes a working mini-app, written by the model, tried out before you see it, and run in a sealed box
+- **Talks back and forth:** in conversation mode it sends when you pause, answers, and listens again
 - **Reminds** from the phone itself, with a real alarm for what's urgent, also offline
 - **Helps on request:** breaks a task into steps, catches you up on a project, answers from your notes with lists, tables and charts
 - **Works by hand and offline.** Only the assistant needs a connection
@@ -51,6 +55,8 @@ The decisions that shaped it:
 | **One model call per message, no agent loop** | An agent loop took 5–11 s per message. One streamed call takes about 1.2 s, at a tenth of the cost |
 | **The model writes lines, code does the rest** | It writes one JSON action per line, then its reply. Dates, project matching, duplicates and undo are plain, tested code |
 | **Days stay in words** | The model repeats "next monday" and code works out the date. That was the biggest gain in accuracy |
+| **Fixed parts, free combinations** | The model picks from a few general parts (fields, timers, counters, checks, logs) and only writes code when none of them fits. So new needs rarely need a new release |
+| **Generated tools are sealed** | They run in a sandboxed frame without any network access, can't see your notes, and reach the phone only through a handful of messages |
 | **Chosen by measurement** | Nine models compared on realistic messages, scored on what ends up saved |
 
 More in the [design](docs/design.md) and the [model comparison](docs/notes/model-eval.md), which also says what its numbers don't show.

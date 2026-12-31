@@ -69,11 +69,28 @@ That's two things due Friday, so start the deck tomorrow.
 
 The same engine has other modes: `brief` (morning), `plan` (proposes a day for each open item, applies nothing), `steps` (breaks a task down), `catchup` (summarises a project).
 
-**Voice.** Speech is written down on the phone where Android can do that, and by Whisper on the server otherwise. Whisper listens for a voice first: without that it writes "You" for a few seconds of silence.
+**Voice.** Either a tap sends what was said, or a pause does and then it listens again (`mobile/src/voice/conversation.ts`). Speech is written down on the phone where Android can do that, and by Whisper on the server otherwise. Whisper listens for a voice first: without that it writes "You" for a few seconds of silence.
 
 **Photos are read.** The picture goes to the model with the message. It returns a caption and any text it sees, saved on the photo's entry so it can be searched.
 
 **Models.** `@cf/google/gemma-4-26b-a4b-it` for everything, with `@cf/meta/llama-3.3-70b-instruct-fp8-fast` as the fallback before anything has been shown. Measurements and the reasons are in [notes/model-eval.md](notes/model-eval.md).
+
+### 3.1 What isn't built in
+Three levels, and the model uses the first one that fits:
+
+| Level | For | How |
+|---|---|---|
+| **Fields and types** | "Karim's number is…", "track my subscriptions" | Any fact becomes an attribute of its own (`f_phone`), so two phones can change two of them. A new sort of thing is remembered with the names of its fields, as an ordinary item of kind `type`, and the next one is filed the same way |
+| **Trackers** | Timer, days since, daily check, log, goal | One attribute each (`packages/shared/src/track.ts`). They store moments, never what is left, so they are right after any time closed. The planner rings for timers and doses without a connection |
+| **Mini-apps** | A bill splitter, an interval timer | `POST /tool` has a model write a page once. The phone tries it out of sight, presses its buttons, has it repaired once if something fails, and keeps it |
+
+**The box a mini-app runs in** (`mobile/src/tool/page.ts`): a frame with `sandbox="allow-scripts"` inside a page of ours, both under a policy without connections, pictures, frames or forms. Going to another address counts as loading a frame, which that policy forbids. Asking the app whether a page may leave isn't enough: Android's web view lets it go when the answer takes too long, and a test tool did get out that way. A mini-app sees its own data and nothing else. It can save that, set an alarm, and ask a question that goes to a model without any of your notes.
+
+**What a message needs, and no more.** The parts of the prompt about tracking, tools and Keel itself only come along when the words suggest them. A longer prompt made unrelated messages worse.
+
+**People and companies.** A person can be in several projects, with a role in each. A project can be part of another one: company, product, project. Everything else has one home.
+
+**Older phones.** A phone says when its brief and review are. One that doesn't is the first release, and isn't offered what it couldn't store.
 
 ## 4. The app
 
@@ -92,10 +109,10 @@ screen ── reads ──▶ in-memory store ◀── loads at start ── SQ
 |---|---|
 | **Welcome, sign-in, join, reset** | An account, an invite code, and a way back in |
 | **Today** | The day line, what's next, overdue, today, done. The brief and the review appear here as cards when it's time |
-| **Plan** | Week load at a glance, agenda by day, month grid |
+| **Plan** | Week load at a glance and agenda by day, or the month with a dot for each sort of thing |
 | **Projects** | Every venture with its next step, open count and attention. One page each, with decisions, ideas, people and files |
 | **Library** | Instant search over everything, by kind |
-| **Assistant** | The conversation. Opens from the dock on any screen and knows which project or item you came from |
+| **Assistant** | One or several conversations, which share one memory. A deleted one loses its words, not what was saved from them. Opens from the dock on any screen and knows which project or item you came from |
 | **Item** | Edit in place, saves itself |
 | **Review** | Evening shutdown: a suggested day for everything still open, all adjustable, applied at once |
 | **Focus** | One task, one timer |
@@ -142,7 +159,7 @@ Optional. Fingerprint, face or the phone's PIN, asked for on opening and after a
 - **The owner sees** names, last activity and message counts. Never notes.
 
 ## 6. Known limits
-- **Small models file things wrongly.** Mitigation: 55 eval cases, deterministic matching for projects and dates, receipts with undo.
+- **Small models file things wrongly.** Mitigation: 64 eval cases, deterministic matching for projects and dates, receipts with undo.
 - **The whole memory is kept in the phone's memory** (thousands of entries). Revisit at about 20,000.
 - **Everyone shares 10,000 neurons a day.** A message costs about 18, so that is some 550 messages. Watch it as people join.
 - **Android may delay notifications** for battery reasons. The app uses exact alarms (`USE_EXACT_ALARM`). Google Play allows that only for alarm and calendar apps, so a store release may have to ask for `SCHEDULE_EXACT_ALARM` instead.

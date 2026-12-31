@@ -117,8 +117,10 @@ These are in `worker/wrangler.template.jsonc`. Run `pnpm cf deploy` after a chan
 | `DAILY_MESSAGES` | Messages per person and day. The owner has no limit |
 | `ASSISTANT_MODELS` | The models to try, best first |
 | `VISION_MODEL` | The model that reads photos |
+| `TOOL_MODELS` | The models that write mini-apps, best first. The next one repairs what the first got wrong |
 
 ### Updates
+The server first, then the database, then the app.
 ```bash
 git pull
 pnpm install

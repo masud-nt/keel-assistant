@@ -59,6 +59,20 @@ Using the app for a day showed a different kind of fault: Keel denied things it 
 - Being told not to claim anything didn't stop the model from doing so. The server now leaves such sentences out, because the card under the reply shows what really happened.
 - One of the two misses was fixed in code afterwards. In the other, asking what to do first on a project's page brings up other projects.
 
+### What isn't built in (2026-12-31)
+Nine more cases, for fields, roles, own types, trackers and mini-apps. The day's allowance was used up before the whole set could run again, so these are samples: 9 of 11 at the first try, 20 of 23 with older cases mixed in, and 7 of 7 of the ones that had failed after the prompt was split into parts. **The full set of 64 hasn't been run on the final prompt.**
+
+**Mini-apps.** Models on the free plan wrote small tools from one sentence, and each was used in a browser with the clock moved and the page closed and opened again.
+
+| Round | Result |
+|---|---|
+| Plain instructions | None passed everything. Most forgot when something had started |
+| Helpers for time and memory (`keel.open`, `keel.left`) | 3 of 8 |
+| Helpers for text and buttons as well | 8 of 8 usable, two of them after a tap on Start |
+| Three tools the prompt was never tuned for | Gemma 4: 3 of 3. GPT-OSS 120B: 1 of 3 |
+
+So Gemma writes them (24 to 42 neurons, about ten seconds) and GPT-OSS repairs. Seven simple tools with one run each are a rough impression, no more.
+
 ## What these numbers don't say
 - Only Gemma ran on the improved prompts. The others might gain as much.
 - Five cases are a rough impression, not a ranking. The expensive models were only tried on those.
@@ -67,7 +81,7 @@ Using the app for a day showed a different kind of fault: Keel denied things it 
 - **Still wrong now and then:** a long rambling voice note, where one meeting out of several things isn't filed as its own event.
 
 ## Running it again
-See the [evals' readme](../../evals/README.md). The full set of 55 cases on Gemma costs about 1,150 neurons.
+See the [evals' readme](../../evals/README.md). The full set of 64 cases on Gemma costs about 1,500 neurons.
 
 ## The tool-calling loop, for comparison (2026-12-08)
 Eight cases through the prototype's loop: gpt-oss-120b 0.94 at 192 neurons per message, glm-4.7-flash 0.81 at 61, granite-4.0-h-micro 0.00. Details are in the git history of this file.
