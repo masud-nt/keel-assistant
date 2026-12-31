@@ -46,6 +46,19 @@ The two misses of the fifth run were an example that had got lost and a check th
 ### The evening review
 Trying the app showed more faults: with a full day ahead, the review still put things on it, its closing sentence proposed moves that its own suggestions didn't make, and it wanted to drop something only a week late. A case for that failed 3 times out of 3. With clearer rules, and with the number of days something is late written out instead of left to the model, both review cases passed 3 times out of 3.
 
+### Knowing itself (2026-12-31)
+Using the app for a day showed a different kind of fault: Keel denied things it can do, such as the morning brief, and its replies claimed changes that hadn't happened. Nine cases were added for that.
+
+| Prompt | Cases | Score | Perfect | First answer | Whole answer | Neurons per message |
+|---|---|---|---|---|---|---|
+| what Keel can do, in every prompt | 55 | 0.958 | 48 | 1.0 (2.4) | 1.6 (3.6) | 24.2 |
+| only in messages about Keel | 55 | 0.980 | 51 | 0.8 (1.7) | 1.2 (3.4) | 20.9 |
+| with fixes in code | 55 | 0.986 | 53 | 1.0 (2.7) | 1.3 (4.3) | 21.0 |
+
+- A longer prompt made unrelated cases worse. What only some messages need is now left out of the others.
+- Being told not to claim anything didn't stop the model from doing so. The server now leaves such sentences out, because the card under the reply shows what really happened.
+- One of the two misses was fixed in code afterwards. In the other, asking what to do first on a project's page brings up other projects.
+
 ## What these numbers don't say
 - Only Gemma ran on the improved prompts. The others might gain as much.
 - Five cases are a rough impression, not a ranking. The expensive models were only tried on those.
@@ -54,7 +67,7 @@ Trying the app showed more faults: with a full day ahead, the review still put t
 - **Still wrong now and then:** a long rambling voice note, where one meeting out of several things isn't filed as its own event.
 
 ## Running it again
-See the [evals' readme](../../evals/README.md). The full set of 46 cases on Gemma costs about 810 neurons.
+See the [evals' readme](../../evals/README.md). The full set of 55 cases on Gemma costs about 1,150 neurons.
 
 ## The tool-calling loop, for comparison (2026-12-08)
 Eight cases through the prototype's loop: gpt-oss-120b 0.94 at 192 neurons per message, glm-4.7-flash 0.81 at 61, granite-4.0-h-micro 0.00. Details are in the git history of this file.

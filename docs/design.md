@@ -62,6 +62,8 @@ That's two things due Friday, so start the deck tomorrow.
 - **It knows where you are.** A message written from an item's or project's page carries that page as FOCUS. "This" and "here" mean it, and new items land in its project.
 - **`{"show":…}`** lines draw native blocks in the chat: live lists, choices, tables, timelines, charts. An HTML block is the fallback for anything else. It is rebuilt from a list of allowed tags before it is shown, so it can draw but has no scripts, no links and no way to load or send anything.
 - **Undo is local.** Every reply keeps the changes that would take it back.
+- **The card tells the truth, the reply doesn't have to.** The model writes its reply before anything has happened, so sentences like "I've set both reminders" are left out (`worker/src/engine/claims.ts`). What couldn't be read is marked in the card.
+- **It knows itself.** Messages about Keel come with a list of what it can and can't do, and its own brief and review times.
 - **Never empty.** If there's no text, the reply is built from the recorded changes.
 - **Never lost.** Messages wait on the phone when it is offline or the server fails, and manual edits never need the assistant. A half-written message is there again after a restart, and a recording that couldn't be written down is kept until it can be.
 
@@ -112,6 +114,7 @@ The message bar sits above the tabs on every main screen. Capture is always one 
 
 ### 4.5 Reminders
 - Scheduled on the phone from the local copy, so they fire offline and need no push server. After every start everything is scheduled again, because Android drops an app's alarms when it is force-stopped.
+- An item can be named in every morning brief until it is done.
 - Channels: brief and review, reminders, urgent alarms (own bell, also when the phone is silent), quick capture. Answers in the notification: Done, In an hour, Tomorrow. They work while the app is closed.
 - A repeating item rings on each of its coming days. "In an hour" moves only that turn, not the item's own hour, and an answer to a turn that has been dealt with already does nothing.
 - "Quick capture" keeps a quiet notification that takes text without opening the app (optional).
@@ -139,7 +142,7 @@ Optional. Fingerprint, face or the phone's PIN, asked for on opening and after a
 - **The owner sees** names, last activity and message counts. Never notes.
 
 ## 6. Known limits
-- **Small models file things wrongly.** Mitigation: 46 eval cases, deterministic matching for projects and dates, receipts with undo.
+- **Small models file things wrongly.** Mitigation: 55 eval cases, deterministic matching for projects and dates, receipts with undo.
 - **The whole memory is kept in the phone's memory** (thousands of entries). Revisit at about 20,000.
 - **Everyone shares 10,000 neurons a day.** A message costs about 18, so that is some 550 messages. Watch it as people join.
 - **Android may delay notifications** for battery reasons. The app uses exact alarms (`USE_EXACT_ALARM`). Google Play allows that only for alarm and calendar apps, so a store release may have to ask for `SCHEDULE_EXACT_ALARM` instead.
