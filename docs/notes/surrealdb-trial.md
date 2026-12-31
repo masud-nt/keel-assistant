@@ -1,12 +1,12 @@
 # Is SurrealDB's free plan enough?
 
-SurrealDB holds documents, links and vectors in one place, which suits notes that point at each other. Its free plan has two catches: the database sleeps when it isn't used, and its active hours are limited. This was a trial to decide between it and Cloudflare's D1 with Vectorize.
+SurrealDB holds documents, links and vectors in one place, which suits notes that point at each other. Its free plan has two catches: the database sleeps when it isn't used, and its active hours are limited (100 a month in December 2026). This was a trial to decide between it and Cloudflare's D1 with Vectorize.
 
 ## What was tried
-A small Worker replayed a realistic day against the first version of the server: 12 visits to the app, 20 messages, a morning brief and an evening review. The plan was to let it run for a week, with 15 active hours a week as the limit.
+A small Worker replayed a realistic day against an early prototype, whose screens still asked the server for everything: 12 visits to the app, 20 messages, a morning brief and an evening review. The plan was to let it run for a week, with 15 active hours a week as the most it should use.
 
 ## Latency
-Measured on 2026-12-30 with version 2's server, from Dhaka.
+Measured on 2026-12-30 from Dhaka, with the server as it is now.
 
 | What | Time |
 |---|---|
@@ -17,7 +17,7 @@ Measured on 2026-12-30 with version 2's server, from Dhaka.
 ## Verdict
 **SurrealDB stays**, for a different reason than the one the trial was looking for.
 
-- Version 2 keeps a full copy on the phone. Opening the app, searching, planning and ticking things off don't touch the database, so its wake-up time is never something to wait for. It is only reached to sync, and to look something up by meaning during a chat, which gives up after 0.9 s.
+- The app became local-first: it keeps a full copy on the phone. Opening the app, searching, planning and ticking things off don't touch the database, so its wake-up time is never something to wait for. It is only reached to sync, and to look something up by meaning during a chat, which gives up after 0.9 s.
 - The phone syncs when something changed or the app is opened, instead of the database being asked for every screen. That makes active hours a much smaller question.
 - **Not measured:** the active-hours figure itself.
 - **What the trial did wrong:** the simulator wrote into real data, and its entries crowded out the real ones in search. A next one gets a database of its own.

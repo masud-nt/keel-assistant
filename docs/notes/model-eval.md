@@ -2,7 +2,7 @@
 
 **Decision (2026-12-30):** `@cf/google/gemma-4-26b-a4b-it` for everything, photos included. Fallback: `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, tried only while nothing of an answer has been shown yet.
 
-Before, version 1 used `gpt-oss-120b` in a tool-calling loop: 5–11 s per reply and about 192 neurons per message. Now a reply takes about 1.2 s and 18 neurons, so the free 10,000 neurons a day go about 11 times further.
+A reply takes about 1.2 s and 18 neurons. For comparison: an early prototype with `gpt-oss-120b` in a tool-calling loop took 5–11 s and about 192 neurons, so the free 10,000 neurons a day now go about 11 times further.
 
 ## How it was measured
 - `evals/`: made-up conversations in a made-up world (companies such as Northwind, Lumen and Shop D). A case sends one message with the context the app would send, applies the model's actions with the app's own code, and checks the result: is the item there, with the right kind, project and day, and is nothing else touched?
@@ -54,7 +54,7 @@ Trying the app showed more faults: with a full day ahead, the review still put t
 - **Still wrong now and then:** a long rambling voice note, where one meeting out of several things isn't filed as its own event.
 
 ## Running it again
-See `evals/README.md`. The full set of 46 cases on Gemma costs about 810 neurons.
+See the [evals' readme](../../evals/README.md). The full set of 46 cases on Gemma costs about 810 neurons.
 
-## Version 1's comparison (2026-12-08)
-Eight cases through the tool-calling loop: gpt-oss-120b 0.94 at 192 neurons per message, glm-4.7-flash 0.81 at 61, granite-4.0-h-micro 0.00. Details are in the git history of this file.
+## The tool-calling loop, for comparison (2026-12-08)
+Eight cases through the prototype's loop: gpt-oss-120b 0.94 at 192 neurons per message, glm-4.7-flash 0.81 at 61, granite-4.0-h-micro 0.00. Details are in the git history of this file.
