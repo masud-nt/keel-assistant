@@ -14,6 +14,21 @@ type Fields = {
   people?: string[];
   /** Named in every morning brief until it is done. */
   brief?: boolean;
+  /** Facts with a name of their own: {"phone": "017…"}. null removes one. */
+  fields?: Record<string, string | number | null>;
+  /** What a person does in the project named next to it. */
+  role?: string;
+  deadline?: "fixed" | "flexible";
+  /** Work without an end. */
+  ongoing?: boolean;
+  /** What goes on, in words: "6 minutes", "3 days ago", ["after dinner 20:00"], "taka", "8 glasses a day". */
+  timer?: string;
+  counter?: string;
+  check?: string[];
+  log?: string;
+  goal?: string;
+  /** The first number for a log or a goal. */
+  value?: string | number;
   status?: Extract<EntryStatus, "open" | "waiting">;
 };
 
@@ -30,6 +45,10 @@ export type Action =
   | { do: "step"; title: string }
   /** Morning brief: what matters most today, in order. */
   | { do: "top"; ids: string[] }
+  /** Once more, on something that is being tracked. */
+  | { do: "tick"; id: string; value?: string | number; slot?: string }
+  /** A small tool to build, or to change when it has an id. */
+  | { do: "tool"; ask: string; id?: string; title?: string; project?: string }
   /** Keel's own settings: a time of day, or "off". */
   | { do: "settings"; brief?: string; review?: string }
   | { do: "show"; block: Block };

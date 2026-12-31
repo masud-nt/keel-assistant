@@ -25,7 +25,7 @@ export type Change = {
   details?: Record<string, unknown>;
   settings?: { before: Partial<Settings>; after: Partial<Settings> };
   /** What couldn't be read as a day or time, word for word, so nobody counts on it: {remind: "when she lands"}. */
-  unread?: Partial<Record<"day" | "due" | "remind", string>>;
+  unread?: Partial<Record<"day" | "due" | "remind" | "track", string>>;
 };
 
 /** Native pieces of UI the assistant can draw in the conversation. */
@@ -49,6 +49,8 @@ export type Message = {
   model?: string;
   processed?: boolean;
   partial?: boolean;
+  thread?: string;
+  deleted_at?: string;
   created_at: string;
   updated_at?: string;
 };

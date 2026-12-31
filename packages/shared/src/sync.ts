@@ -4,7 +4,7 @@ import type { Message, Receipt, Settings } from "./message";
 /** A change made on the phone, waiting to reach the server. Ids are made on the phone, so sending one twice is harmless. */
 export type EntryOp = { t: "entry"; id: string; set: EntrySet; at: string; cause?: string };
 export type LinkOp = { t: "link"; id: string; from: string; to: string; relation: Relation; at: string; deleted?: boolean; cause?: string };
-export type MessageOp = { t: "message"; id: string; role: Message["role"]; content: string; receipt?: Receipt; model?: string; at: string };
+export type MessageOp = { t: "message"; id: string; role: Message["role"]; content: string; receipt?: Receipt; model?: string; /** The conversation it belongs to. None is the main one. */ thread?: string; /** Its words are removed for good. */ deleted?: boolean; at: string };
 export type SettingsOp = { t: "settings"; set: Partial<Settings>; at: string };
 export type Op = EntryOp | LinkOp | MessageOp | SettingsOp;
 

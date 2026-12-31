@@ -2,7 +2,7 @@ import { applySet, type Entry, type EntrySet, type Priority } from "./entry";
 import { addDays, dayDiff, weekdayIndex, type Zone } from "./time";
 
 /** Kinds that are containers or files, never something to do. */
-const NEVER_ACTIONABLE = new Set(["project", "image", "preference"]);
+const NEVER_ACTIONABLE = new Set(["project", "image", "preference", "type", "thread", "tool"]);
 /** Kinds that are kept for reference. They only show up on a day when they have one. */
 const REFERENCE = new Set(["person", "idea", "decision", "note", "link", "discussion"]);
 

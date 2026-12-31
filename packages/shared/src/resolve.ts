@@ -1,10 +1,12 @@
 import type { Action } from "./actions";
 import { applySet, type Attrs, type Entry, type EntrySet, type Link, type Relation } from "./entry";
+import { fieldKey, fieldLabel, isKnownKind } from "./fields";
 import { canonicalRepeat, completionPatch, dayOf, isClosed, nextOccurrence } from "./logic";
 import { rhythmOf, type Change, type ChangeOp, type Settings } from "./message";
 import { findByName, sameNameInShort, sameTitle } from "./names";
 import type { Op } from "./sync";
-import { cut } from "./text";
+import { cut, stable } from "./text";
+import { tick, trackAttrs, trackerOf, wantsTracker, type Check } from "./track";
 import { addDays, dayDiff, type Zone } from "./time";
 import { namesTime, parseWhen } from "./when";
 
@@ -23,11 +25,14 @@ export type World = {
   /** The item or project whose page the message was written on. */
   focusId?: string;
   settings?: Settings;
+  /** The name of the person whose notes these are. */
+  me?: string;
 };
 
 type AddAction = Extract<Action, { do: "add" }>;
 type EditAction = Extract<Action, { do: "edit" }>;
 type PhotoAction = Extract<Action, { do: "photo" }>;
+type TickAction = Extract<Action, { do: "tick" }>;
 type SettingsAction = Extract<Action, { do: "settings" }>;
 
 /** "At briefing time", "in the morning brief". */
@@ -36,6 +41,7 @@ const BRIEF = /\b(?:(?:at|in|with|during|on) )?(?:the |my )?(?:morning |daily )?
 const KIND_NAMES: Record<string, string> = {
   todo: "task", "to-do": "task", action: "task", meeting: "event", appointment: "event", contact: "person",
   photo: "image", picture: "image", company: "project", startup: "project", venture: "project", client: "project",
+  check: "habit", counter: "habit", log: "habit", goal: "habit", tracker: "habit", countdown: "timer",
 };
 export const canonicalKind = (kind: string | undefined): string => {
   const k = (kind ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-");
@@ -68,6 +74,7 @@ export function createResolver(w: World) {
   let photoProject: string | undefined;
 
   const live = (kind: string) => [...entries.values()].filter((e) => e.kind === kind && !e.deleted_at);
+  const projectLinks = (id: string) => [...links.values()].filter((l) => l.from === id && l.relation === "part_of");
   const projectLink = (id: string) => [...links.values()].find((l) => l.from === id && l.relation === "part_of");
   const projectName = (id: string) => {
     const link = projectLink(id);
@@ -111,6 +118,100 @@ export function createResolver(w: World) {
     write(id, { kind: "project", title, source_message: w.cause });
     note({ op: "created", entry_id: id, kind: "project", title });
     return id;
+  }
+
+  /** Remembers a sort of thing and the names of its facts, so the next one is filed the same way. */
+  function learn(kind: string, keys: string[]): void {
+    if (isKnownKind(kind) && !keys.length) return;
+    const known = live("type").find((e) => canonicalKind(e.title) === kind);
+    const have = Array.isArray(known?.attrs?.fields) ? (known.attrs.fields as string[]) : [];
+    const more = keys.map(fieldLabel).filter((l) => !have.includes(l));
+    if (!known) write(w.newId(), { kind: "type", title: kind, attrs: { fields: more } });
+    else if (more.length) write(known.id, { attrs: { fields: [...have, ...more].slice(0, 20) } });
+  }
+
+  function ownFields(fields: AddAction["fields"]): Attrs {
+    return Object.fromEntries(Object.entries(fields ?? {}).flatMap(([label, v]) => (fieldKey(label).length > 2 ? [[fieldKey(label), typeof v === "string" ? v.trim() || null : v]] : [])));
+  }
+
+  /** The user is one person, whatever they are called: "me", "you", or their own name. */
+  function myself(title: string): Entry | undefined {
+    const own = /^(?:me|you|myself|i|the user)$/i;
+    if (!own.test(title.trim()) && !(w.me && findByName(title, [{ title: w.me }], true))) return undefined;
+    const people = live("person");
+    return people.find((e) => e.attrs?.me === true) ?? (w.me ? findByName(w.me, people) : undefined) ?? people.find((e) => own.test(e.title.trim())) ?? { id: "", kind: "person", title: "", created_at: at, updated_at: at };
+  }
+
+  /** Whether `inner` is, or is somewhere inside, `outer`. */
+  function within(inner: string, outer: string): boolean {
+    for (let id: string | undefined = inner, n = 0; id && n < 20; id = projectLink(id)?.to, n++) if (id === outer) return true;
+    return false;
+  }
+
+  /** Puts something in a project. People keep the ones they are in. */
+  function place(e: Entry, project: string | null): NonNullable<Change["links"]> {
+    const old = projectLinks(e.id);
+    if (project === null) return old.flatMap(unlink);
+    const target = projectFor(project);
+    if (!target || old.some((l) => l.to === target) || (e.kind === "project" && within(target, e.id))) return [];
+    return [...(e.kind === "person" ? [] : old.flatMap(unlink)), ...link(e.id, target, "part_of")];
+  }
+
+  /** What a person does somewhere belongs to that place. */
+  function roleIn(e: Entry | undefined, project: string | undefined, role: string | undefined): Attrs {
+    if (!role?.trim()) return {};
+    return project ? { roles: { ...((e?.attrs?.roles as object) ?? {}), [project]: role.trim() } } : { [fieldKey("role")]: role.trim() };
+  }
+
+  /** What goes on, and which of its words made no sense. */
+  function tracking(a: AddAction | EditAction, e?: Entry): { attrs: Attrs; unread?: string } {
+    if (!wantsTracker(a)) return { attrs: {} };
+    const attrs = trackAttrs(a, e, said, w.zone);
+    const missed = [["timer", a.timer], ["counter", a.counter], ["progress", a.goal]].find(([k, v]) => v !== undefined && !attrs[k as string]);
+    const check = attrs.check as Check | undefined;
+    // A reminder for a daily check is a time of that check.
+    const ring = check && typeof a.remind === "string" && parseWhen(a.remind, today)?.time;
+    if (ring) check.slots = check.slots.map((s) => (s.at ? s : { ...s, at: ring }));
+    return { attrs, ...(missed ? { unread: String(missed[1]) } : {}) };
+  }
+
+  /** Notes down what a tool should do. The phone has it built, once the answer is complete. */
+  function tool(a: Extract<Action, { do: "tool" }>): Change | null {
+    const known = a.id ? entries.get(a.id) : live("tool").find((e) => !!a.title && sameTitle(e.title, a.title));
+    if (known && !known.deleted_at && known.kind === "tool") {
+      const set: EntrySet = { attrs: { asked: a.ask } };
+      write(known.id, set);
+      edited.push(known.id);
+      return record("updated", known, set);
+    }
+    if (!a.title?.trim()) return null;
+    const project = a.project ? projectFor(a.project) : home;
+    const id = w.newId();
+    const title = a.title.trim();
+    write(id, { kind: "tool", title, source_message: w.cause, attrs: { asked: a.ask } });
+    created.push(id);
+    const added = project ? link(id, project, "part_of") : undefined;
+    return note({ op: "created", entry_id: id, kind: "tool", title, project: projectName(id), ...(added ? { links: added } : {}) });
+  }
+
+  /** A reminder for a daily check is the time of its one slot, or of those that have none yet. */
+  function timesFor(e: Entry, remind: string): Attrs | undefined {
+    const at = parseWhen(remind, today)?.time;
+    const check = e.attrs!.check as Check;
+    if (!at || (check.slots.length > 1 && check.slots.every((s) => s.at))) return undefined;
+    return { check: { ...check, slots: check.slots.map((s) => (s.at && check.slots.length > 1 ? s : { ...s, at })) } };
+  }
+
+  function ticked(id: string, a: Pick<TickAction, "value" | "slot">): Change | null {
+    const e = entries.get(id);
+    if (!e || e.deleted_at) return null;
+    const attrs = tick(e, a, said, w.zone);
+    if (!attrs) return null;
+    // One that was over goes on again.
+    const set: EntrySet = { attrs, ...(isClosed(e) ? { status: null } : {}) };
+    write(id, set);
+    edited.push(id);
+    return record("updated", e, set);
   }
 
   const dueIso = (v: unknown, day?: string) => {
@@ -224,49 +325,68 @@ export function createResolver(w: World) {
   function add(given: AddAction): Change | null {
     const title = given.title?.trim();
     if (!title) return null;
-    const kind = canonicalKind(given.kind);
-    const a = placeTime(withBrief(given), kind);
+    const goes = tracking(given);
+    const trackers = Object.keys(goes.attrs);
+    // "Boil eggs, 6 minutes" is no task to tick off. It has no date either: it runs now, or every day.
+    const kind = trackers.length && ["task", "reminder", "event"].includes(canonicalKind(given.kind)) ? (goes.attrs.timer ? "timer" : "habit") : canonicalKind(given.kind);
+    const a = trackers.length ? { ...given, day: undefined, due: undefined, remind: undefined, repeat: undefined, status: undefined } : placeTime(withBrief(given), kind);
     const day = parseWhen(a.day, saidAt)?.date;
     const due = dueIso(a.due, day);
     const own = day ?? (due && w.zone.toLocal(due).date);
     const remind = remindIso(a.remind, own, due, !!a.repeat);
     const twin =
       kind === "person"
-        ? findByName(title, live(kind))
+        ? (myself(title) ?? findByName(title, live(kind)))
         : kind === "project"
           ? live(kind).find((e) => sameNameInShort(e.title, title))
           : kind === "task"
             ? here && here.kind === kind && !isClosed(here) && sameTitle(here.title, title)
               ? here
               : live(kind).find((e) => !isClosed(e) && sameTitle(e.title, title) && sameProject(e.id, a.project) && !clashes(e, own, due, remind))
-            : undefined;
-    if (twin) return edit({ ...a, do: "edit", id: twin.id, title: undefined, kind: undefined });
+            : trackers.length && !goes.attrs.timer
+              ? live(kind).find((e) => !isClosed(e) && sameTitle(e.title, title) && trackerOf(e) === trackers[0])
+              : undefined;
+    const me = kind === "person" && twin && (twin.attrs?.me === true || !twin.id || !!myself(title));
+    if (twin?.id && me && (twin.attrs?.me !== true || (w.me && twin.title !== w.me))) {
+      const set: EntrySet = { ...(w.me && twin.title !== w.me ? { title: w.me } : {}), attrs: { me: true } };
+      write(twin.id, set);
+      record("updated", twin, set);
+    }
+    if (twin?.id) return edit({ ...a, do: "edit", id: twin.id, title: undefined, kind: undefined });
 
     // The project goes first, so the receipt reads "created project, then its task".
-    const project = kind === "project" ? undefined : a.project ? projectFor(a.project) : a.project === undefined && kind !== "preference" ? home : undefined;
-    const set: EntrySet = { kind, title, source_message: w.cause };
+    const project = a.project ? projectFor(a.project) : kind === "project" ? undefined : a.project === undefined && kind !== "preference" ? home : undefined;
+    const set: EntrySet = { kind, title: me ? w.me || "Me" : title, source_message: w.cause };
     if (a.note?.trim()) set.body = a.note.trim();
     if (a.priority && a.priority !== "normal") set.priority = a.priority;
     if (day && !(kind === "event" && due)) set.scheduled_for = day;
     if (due) set.due_at = due;
     if (remind) set.remind_at = remind;
-    const missed = unclear(a, { day, due, remind });
+    const missed = goes.unread ? { unread: { track: goes.unread } } : unclear(a, { day, due, remind });
 
     const attrs: Attrs = {};
     if (a.people?.length) attrs.people = a.people;
     if (a.brief) attrs.brief = true;
+    if (a.deadline && due) attrs.deadline = a.deadline;
+    if (a.ongoing) attrs.ongoing = true;
+    if (me) attrs.me = true;
+    const facts = ownFields(a.fields);
+    Object.assign(attrs, Object.fromEntries(Object.entries(facts).filter(([, v]) => v !== null)), roleIn(undefined, project, a.role), goes.attrs);
+    if (a.value !== undefined && trackers.length) Object.assign(attrs, tick({ id: "", kind, title, attrs, created_at: at, updated_at: at }, { value: a.value }, said, w.zone));
     if (a.repeat) Object.assign(attrs, startRepeat(a.repeat, set));
     if (Object.keys(attrs).length) set.attrs = attrs;
 
     const dated = !!(set.scheduled_for || set.due_at || set.remind_at);
     if (a.status === "waiting") set.status = "waiting";
+    else if (trackers.length) set.status = undefined;
     else if (kind === "task" || (!STATELESS.has(kind) && (dated || set.priority))) set.status = "open";
 
     const id = w.newId();
     write(id, set);
     created.push(id);
-    const added = project ? link(id, project, "part_of") : undefined;
-    return note({ op: "created", entry_id: id, kind, title, project: projectName(id), ...(added ? { links: added } : {}), ...missed });
+    learn(kind, Object.keys(facts));
+    const added = project && project !== id ? link(id, project, "part_of") : undefined;
+    return note({ op: "created", entry_id: id, kind, title: set.title, project: projectName(id), ...(added ? { links: added } : {}), ...missed });
   }
 
   /** Whether an open task with the same title is about another day or another moment. One that is late isn't: naming a new day moves it. */
@@ -301,7 +421,8 @@ export function createResolver(w: World) {
   function edit(given: EditAction): Change | null {
     const e = entries.get(given.id);
     if (!e || e.deleted_at) return null;
-    const a = placeTime(withBrief(given), given.kind ? canonicalKind(given.kind) : e.kind);
+    const slots = trackerOf(e) === "check" && !given.check && typeof given.remind === "string" ? timesFor(e, given.remind) : undefined;
+    const a = placeTime(withBrief(slots ? { ...given, remind: undefined } : given), given.kind ? canonicalKind(given.kind) : e.kind);
     const set: EntrySet = {};
     const put = <K extends "title" | "kind" | "status" | "priority" | "due_at" | "remind_at" | "scheduled_for" | "body">(k: K, v: EntrySet[K]) => {
       if ((v ?? null) !== (e[k] ?? null)) set[k] = v;
@@ -364,6 +485,14 @@ export function createResolver(w: World) {
       if (pinned) attrs.repeat = pinned;
     }
     if (a.brief !== undefined) attrs.brief = a.brief || null;
+    if (a.deadline) attrs.deadline = a.deadline;
+    if (a.ongoing !== undefined) attrs.ongoing = a.ongoing || null;
+    const own = ownFields(a.fields);
+    const goes = tracking(given, e);
+    Object.assign(attrs, own, goes.attrs, slots ?? {});
+    if (given.value !== undefined && !wantsTracker(given)) Object.assign(attrs, tick(e, { value: given.value }, said, w.zone));
+    if (a.role) Object.assign(attrs, roleIn(e, a.project ? projectFor(a.project) : projectLinks(e.id).length === 1 ? projectLink(e.id)!.to : undefined, a.role));
+    learn(set.kind ?? e.kind, Object.keys(own).filter((k) => own[k] !== null));
     if (a.people?.length) {
       const have = Array.isArray(e.attrs?.people) ? (e.attrs.people as string[]) : [];
       attrs.people = [...new Set([...have, ...a.people])];
@@ -372,15 +501,8 @@ export function createResolver(w: World) {
     if (Object.keys(attrs).length) set.attrs = attrs;
 
     let moved: NonNullable<Change["links"]> = [];
-    if (a.project !== undefined && e.kind !== "project") {
-      const old = projectLink(e.id);
-      const target = a.project === null ? undefined : projectFor(a.project);
-      if (a.project === null ? old : target && target !== old?.to) {
-        if (old) moved = moved.concat(unlink(old));
-        if (target) moved = moved.concat(link(e.id, target, "part_of"));
-      }
-    }
-    const missed = unclear(a, read);
+    if (a.project !== undefined) moved = place(e, a.project);
+    const missed = goes.unread ? { unread: { track: goes.unread } } : unclear(a, read);
     if (!Object.keys(set).length && !moved.length) return missed.unread ? note({ op: "updated", entry_id: e.id, kind: e.kind, title: e.title, project: projectName(e.id), ...missed }) : null;
 
     if (Object.keys(set).length) write(e.id, set);
@@ -413,6 +535,7 @@ export function createResolver(w: World) {
       return record("deleted", e, { deleted: true });
     }
     if (isClosed(e)) return null;
+    if (how === "done" && ["check", "progress"].includes(trackerOf(e) ?? "")) return ticked(id, {});
     if (how === "drop") {
       write(id, { status: "dropped" });
       return record("dropped", e, { status: "dropped" });
@@ -448,6 +571,10 @@ export function createResolver(w: World) {
           return close(a.id, a.do);
         case "photo":
           return photo(a);
+        case "tool":
+          return tool(a);
+        case "tick":
+          return ticked(a.id, a);
         case "settings":
           return configure(a);
         default:
@@ -491,12 +618,12 @@ export function valuesBefore(e: Entry, set: EntrySet): EntrySet {
   return out as EntrySet;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const same = (a: unknown, b: unknown) => stable(a) === stable(b);
 /** The server writes the same moment in its own way: 17:00+06:00 comes back as 11:00Z. */
 const sameMoment = (a: unknown, b: unknown) => same(a, b) || (typeof a === "string" && typeof b === "string" && Date.parse(a) === Date.parse(b));
 
 /** The changes that take a message back. Anything the user has changed since is left as they put it. */
-export function undoOps(changes: Change[], world: { entries: Iterable<Entry>; links: Iterable<Link> }, at: string): Op[] {
+export function undoOps(changes: Change[], world: { entries: Iterable<Entry>; links: Iterable<Link>; settings?: Settings }, at: string): Op[] {
   const now = new Map<string, Entry>();
   for (const e of world.entries) now.set(e.id, e);
   /** The project each item is in now. */
@@ -510,16 +637,23 @@ export function undoOps(changes: Change[], world: { entries: Iterable<Entry>; li
 
   for (const c of [...changes].reverse()) {
     const given = c.links?.find((l) => l.was === "added" && l.relation === "part_of")?.to;
+    const from = c.links?.find((l) => l.relation === "part_of")?.from;
+    // People are in several projects at once, so none of them says that they have moved on.
+    const elsewhere = !!from && now.get(from)?.kind !== "person" && home.get(from) !== given;
     for (const { was, ...l } of c.links ?? []) {
       const added = was === "added";
       if (l.relation === "part_of") {
         // Whoever has moved the item somewhere else since, wants it there.
-        if (!added && home.get(l.from) !== given) continue;
+        if (!added && elsewhere) continue;
         if (!added) home.set(l.from, l.to);
       }
       ops.push({ t: "link", ...l, at, deleted: added, cause: "undo" });
     }
-    if (c.settings) ops.push({ t: "settings", set: c.settings.before, at });
+    if (c.settings) {
+      const { before, after } = c.settings;
+      const kept = Object.entries(after).every(([k, v]) => !world.settings || (world.settings[k as keyof Settings] ?? v) === v);
+      if (kept) ops.push({ t: "settings", set: before, at });
+    }
     if (!c.entry_id) continue;
     const e = now.get(c.entry_id);
     if (!e) continue;
@@ -529,6 +663,11 @@ export function undoOps(changes: Change[], world: { entries: Iterable<Entry>; li
     }
     if (!c.before || !c.after) continue;
     const back: Record<string, unknown> = {};
+    // A tool that has been changed meanwhile goes back to how it was. Its own data stays.
+    if (c.after.attrs?.asked && !e.attrs?.asked && typeof e.attrs?.before === "string") {
+      write(e.id, { attrs: { html: e.attrs.before, before: e.attrs.html ?? null } });
+      continue;
+    }
     for (const [k, old] of Object.entries(c.before)) {
       if (k === "attrs") {
         const attrs = Object.fromEntries(Object.entries(old as Attrs).filter(([a]) => same(e.attrs?.[a], c.after!.attrs?.[a])));

@@ -11,3 +11,5 @@ export * from "./resolve";
 export * from "./context";
 export * from "./stream";
 export * from "./when";
+export * from "./fields";
+export * from "./track";
