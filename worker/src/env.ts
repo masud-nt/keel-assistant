@@ -31,6 +31,8 @@ export type Env = {
   SURREAL_AUTH_LEVEL?: string;
   /** Workers AI models that answer, best first, separated by commas. The next one steps in when one is down. */
   ASSISTANT_MODELS: string;
+  /** Models that write small tools, best first. The next one repairs what the first got wrong. */
+  TOOL_MODELS?: string;
   /** The model that answers messages with photos. */
   VISION_MODEL: string;
   /** "1" enables the X-Owner, X-Model and X-Params headers (local evals only, never in production). */
