@@ -22,7 +22,6 @@ becomes a call with a time, an urgent task and an idea, each in its project.
 - **Reminds** from the phone itself, with a real alarm for what's urgent, also offline
 - **Helps on request:** breaks a task into steps, catches you up on a project, answers from your notes with lists, tables and charts
 - **Works by hand and offline.** Only the assistant needs a connection
-- **Keeps people apart:** accounts by invitation, each with notes nobody else can see
 
 ## How it works
 ```mermaid
@@ -48,8 +47,8 @@ The decisions that shaped it:
 
 | Decision | Why |
 |---|---|
-| **The phone holds a full copy** | Screens never wait for the network, and the free database may sleep without anyone noticing |
-| **One model call per message, no agent loop** | The first version called the model in a loop and took 5–11 s. One streamed call takes about 1.2 s and a tenth of the cost |
+| **Local-first** | Every screen reads from the phone, so the app opens at once, works offline and syncs in the background |
+| **One model call per message, no agent loop** | An agent loop took 5–11 s per message. One streamed call takes about 1.2 s, at a tenth of the cost |
 | **The model writes lines, code does the rest** | It writes one JSON action per line, then its reply. Dates, project matching, duplicates and undo are plain, tested code |
 | **Days stay in words** | The model repeats "next monday" and code works out the date. That was the biggest gain in accuracy |
 | **Chosen by measurement** | Nine models compared on realistic messages, scored on what ends up saved |
@@ -63,6 +62,22 @@ More in the [design](docs/design.md) and the [model comparison](docs/notes/model
 | Server | Cloudflare Workers, Hono, Zod, Better Auth |
 | Data | SurrealDB (notes and vectors), D1 (accounts), R2 (photos) |
 | AI | Gemma 4 26B with Llama 3.3 70B as the fallback, Whisper for voice, EmbeddingGemma for search by meaning |
+
+## The free stack, and its limits
+Everything Keel needs has a free plan. This is what each part gives you, and what to watch for.
+
+| Service | Free plan | Good for | Watch out for |
+|---|---|---|---|
+| [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | 10,000 neurons a day, about 550 messages | Open models next to the server, no API key | Everyone on your server shares it. Once it's used up, the assistant pauses until 00:00 UTC |
+| [Workers](https://developers.cloudflare.com/workers/platform/pricing/) | 100,000 requests a day | No server to look after, close to your users | 10 ms of CPU per request, so heavy work has to move elsewhere |
+| [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 requests a day | Work that needs more CPU, here password hashing | One more moving part |
+| [D1](https://developers.cloudflare.com/d1/platform/pricing/) | 5 GB, 5 million rows read a day | Accounts: always awake, so signing in is quick | Refuses queries for the rest of the day once a limit is reached |
+| [R2](https://developers.cloudflare.com/r2/pricing/) | 10 GB of photos | No charge for downloads | Storage beyond that costs money |
+| [SurrealDB Earth](https://surrealdb.com/pricing) | 10 GB, 3 million requests and 100 active hours a month | Documents, links and vectors in one database | Sleeps when idle, so the first sync after that takes 4–7 s. Pauses until next month at a limit, and is still in beta |
+
+**Prefer another database?** SurrealDB can be swapped for Cloudflare D1, Postgres or whatever you like: the server reaches it through [one small interface](docs/self-hosting.md#using-another-database).
+
+The app keeps working through most of these limits, because the phone has its own copy: you can look things up, edit and get reminders while the server is out of reach. The plans were checked on 31 December 2026 and can change.
 
 ## Run it
 **Your own server, on free plans:** follow the [self-hosting guide](docs/self-hosting.md). It goes from an empty Cloudflare account to the app on your phone.
