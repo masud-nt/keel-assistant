@@ -176,3 +176,28 @@ it("never leaves an empty answer, also when nothing needed changing", async () =
   await t.assistant.send({ text: "brief me at 8" });
   expect(t.messages()[1].content).toMatch(/already/);
 });
+describe("conversations", () => {
+  it("each has its own words, and all share one memory", async () => {
+    const t = setup();
+    await t.assistant.send({ text: "main talk" });
+    const id = t.assistant.begin("plan the launch of the new website with Nadia and Karim next week");
+    expect(t.data.get().entries.get(id)).toMatchObject({ kind: "thread", title: "Plan the launch of the new website with…" });
+    await t.assistant.send({ text: "in here", threadId: id });
+    await t.assistant.send({ text: "and more", threadId: id });
+    expect(t.requests[1].context.turns).toEqual([]);
+    expect(t.requests[2].context.turns.map((x) => x.text)).toEqual(["in here", "ok"]);
+    expect(t.requests[2].context.items.map((i) => i.kind)).toEqual(["task"]);
+    expect(t.messages().map((m) => m.thread)).toEqual([undefined, undefined, id, id, id, id]);
+  });
+  it("a deleted one leaves no words behind, but what was saved stays", async () => {
+    const t = setup([{ e: "action", action: { do: "add", kind: "task", title: "Invoice" } }, { e: "text", d: "ok" }, done]);
+    const id = t.assistant.begin("x");
+    await t.assistant.send({ text: "secret", threadId: id });
+    t.assistant.clear(id);
+    expect(t.messages().every((m) => m.deleted_at && !m.content && !m.receipt)).toBe(true);
+    expect([...t.data.get().entries.values()].find((e) => e.title === "Invoice")?.deleted_at).toBeUndefined();
+    expect(t.data.get().entries.get(id)?.deleted_at).toBeTruthy();
+    await t.assistant.send({ text: "again" });
+    expect(t.requests[1].context.turns).toEqual([]);
+  });
+});

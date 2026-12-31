@@ -5,7 +5,6 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "zustand";
-import { isClosed } from "@pa/shared";
 import { useCore, useData } from "../core/context";
 import { pickFromCamera, pickFromLibrary } from "../media/expoMedia";
 import { EDGE, useColors } from "../theme/theme";
@@ -17,7 +16,9 @@ import { closeSheet, openSheet, showToast } from "../ui/overlay";
 import { Press } from "../ui/Press";
 import { T } from "../ui/Text";
 import type { Dictation, VoiceProblem } from "../voice/dictation";
-import { dictationFor } from "../voice/expo";
+import { conversationFor, dictationFor } from "../voice/expo";
+import type { Conversation } from "../voice/conversation";
+import { hintsFrom, threadFor } from "./talk";
 import { addPhotos, addText, MAX_PHOTOS, MAX_TEXT, removePhoto, setFocus, setText, takeCompose, useCompose } from "./compose";
 
 /** What went wrong with "server" stands where the words would have been, because the recording is still there. */
@@ -26,7 +27,6 @@ const PROBLEMS: Record<Exclude<VoiceProblem, "server">, string> = {
   silence: "Didn't hear anything",
   broken: "The microphone isn't available right now",
 };
-const MAX_HINTS = 60;
 
 /** Where the user writes, talks or shows something. `start` opens it ready for one of those. */
 export function Composer({ start }: { start?: "type" | "talk" }) {
@@ -39,34 +39,40 @@ export function Composer({ start }: { start?: "type" | "talk" }) {
   const input = useRef<InputRef>(null);
   const dictation = useMemo(() => dictationFor(core), [core]);
   const mode = useStore(dictation.store, (s) => s.mode);
+  const conversation = useMemo(() => conversationFor(core), [core]);
+  const phase = useStore(conversation.store, (s) => s.phase);
   const ready = (!!text.trim() || photos.length > 0) && !preparing;
 
   const talk = useCallback(() => {
     haptic("press");
     Keyboard.dismiss();
-    const names = [...data.get().entries.values()].filter((e) => !e.deleted_at && (e.kind === "person" || e.kind === "project") && !isClosed(e)).map((e) => e.title);
-    void dictation.start(names.slice(0, MAX_HINTS));
-  }, [data, dictation]);
+    if (data.get().prefs.voice === "conversation") conversation.start();
+    else void dictation.start(hintsFrom(data));
+  }, [data, dictation, conversation]);
 
   useEffect(() => {
     if (start === "talk") talk();
     // Only when the page opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => () => conversation.stop(), [conversation]);
   useEffect(() => () => void dictation.leave().then((said) => said && addText(said)), [dictation]);
   useEffect(
     () =>
       dictation.store.subscribe(({ problem }, before) => {
         if (!problem || problem === before.problem || problem === "server") return;
+        // Someone who is thinking isn't told so.
+        if (problem === "silence" && conversation.store.getState().phase !== "off") return;
         showToast(PROBLEMS[problem], problem === "permission" ? { label: "Settings", run: () => void Linking.openSettings() } : undefined);
       }),
-    [dictation],
+    [dictation, conversation],
   );
 
   const send = () => {
     if (!useCompose.getState().text.trim() && !useCompose.getState().photos.length) return;
     haptic();
-    void assistant.send(takeCompose());
+    const { threadId, ...said } = takeCompose();
+    void assistant.send({ ...said, threadId: threadFor(assistant, threadId, said.text) });
   };
   const finish = async (andSend: boolean) => {
     const { text: said } = await dictation.stop();
@@ -95,7 +101,9 @@ export function Composer({ start }: { start?: "type" | "talk" }) {
         </View>
       ) : null}
       <View style={{ backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: 27 }}>
-        {mode === "idle" ? (
+        {phase !== "off" ? (
+          <Talking dictation={dictation} conversation={conversation} />
+        ) : mode === "idle" ? (
           <View style={{ flexDirection: "row", alignItems: "flex-end", padding: 4 }}>
             <IconButton icon="plus" label="Add a photo" onPress={() => openSheet(<PhotoSheet room={MAX_PHOTOS - photos.length} />)} disabled={photos.length >= MAX_PHOTOS} testID="add-photo" />
             <Field
@@ -115,6 +123,25 @@ export function Composer({ start }: { start?: "type" | "talk" }) {
         ) : (
           <Listening dictation={dictation} onCancel={() => dictation.cancel()} onEdit={() => void finish(false)} onSend={() => void finish(true)} />
         )}
+      </View>
+    </Animated.View>
+  );
+}
+
+/** The composer in a conversation: whose turn it is. */
+function Talking({ dictation, conversation }: { dictation: Dictation; conversation: Conversation }) {
+  const phase = useStore(conversation.store, (s) => s.phase);
+  const { text, mode } = useStore(dictation.store);
+  const label = { off: "", listening: mode === "reading" ? "Writing it down" : "Listening. I send it when you pause.", thinking: "Sorting that out", speaking: "" }[phase];
+  return (
+    <Animated.View entering={FadeIn.duration(140)} style={{ padding: 4 }}>
+      <T c={text && phase === "listening" ? "ink" : "ink3"} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 15, paddingTop: 12, paddingBottom: 6 }}>
+        {(phase === "listening" && text) || label || "Answering"}
+      </T>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <IconButton icon="close" label="End the conversation" onPress={conversation.stop} testID="talk-end" />
+        <View style={{ flex: 1, height: 44, justifyContent: "center", paddingHorizontal: 6 }}>{phase === "listening" && mode !== "reading" ? <Wave dictation={dictation} /> : <Working width={60} />}</View>
+        {phase === "speaking" ? <IconButton icon="mic" label="Let me talk" filled onPress={conversation.interrupt} testID="talk-interrupt" /> : <IconButton icon="arrowUp" label="Send now" filled disabled={phase !== "listening" || !text} onPress={conversation.now} testID="talk-now" />}
       </View>
     </Animated.View>
   );

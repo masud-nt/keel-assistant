@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Image } from "expo-image";
 import * as Clipboard from "expo-clipboard";
 import Animated, { FadeIn, FadeInDown, LinearTransition } from "react-native-reanimated";
-import type { Change, Receipt } from "@pa/shared";
+import { isTracked, type Change, type Receipt } from "@pa/shared";
 import { useCore, useData, useDay, useNow, useZone } from "../core/context";
 import { changeLine, dayTitle, type ChangeLine } from "../data/format";
 import type { LocalMessage } from "../data/storage";
@@ -18,6 +18,8 @@ import { showToast } from "../ui/overlay";
 import { Photo } from "../ui/Photo";
 import { Press } from "../ui/Press";
 import { T } from "../ui/Text";
+import { ToolCard } from "../tool/ToolView";
+import { TrackCard } from "../track/TrackCard";
 import { plainText } from "../util/text";
 import type { Draft } from "./assistant";
 import { BlockView } from "./Blocks";
@@ -92,6 +94,7 @@ function Answer({ m, last, onSay }: { m: LocalMessage; last: boolean; onSay(text
   return (
     <View style={{ paddingVertical: 7, gap: 10 }}>
       {m.receipt?.changes.length ? <ReceiptCard receipt={m.receipt} messageId={m.id} /> : null}
+      {m.receipt && !m.receipt.undone ? <Live changes={m.receipt.changes} last={last} /> : null}
       {text ? (
         <Press sink={1} onLongPress={() => copy(plainText(text))} accessibilityRole="text" accessibilityLabel={`Keel: ${plainText(text)}`}>
           <Rich text={text} />
@@ -101,6 +104,22 @@ function Answer({ m, last, onSay }: { m: LocalMessage; last: boolean; onSay(text
         <BlockView key={i} block={b} onSay={last ? onSay : undefined} />
       ))}
     </View>
+  );
+}
+
+/** What the answer set going, live. */
+function Live({ changes, last }: { changes: Change[]; last: boolean }) {
+  const entries = useData((s) => s.entries);
+  const ids = [...new Set(changes.flatMap((x) => x.entry_id ?? []))];
+  return (
+    <>
+      {ids.flatMap((id) => {
+        const e = entries.get(id);
+        // A tool is a page of its own. Further up in the conversation the line above leads to it.
+        if (e?.kind === "tool" && !e.deleted_at && last) return [<ToolCard key={id} e={e} />];
+        return e && isTracked(e) ? [<TrackCard key={id} e={e} />] : [];
+      })}
+    </>
   );
 }
 

@@ -1,8 +1,14 @@
+import { AppState } from "react-native";
 import { AudioModule, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, type AudioRecorder } from "expo-audio";
 import { Directory, File, Paths } from "expo-file-system";
 import { ExpoSpeechRecognitionModule as Recognition } from "expo-speech-recognition";
+import * as Speaker from "expo-speech";
+import { useCompose } from "../assistant/compose";
+import { hintsFrom, threadFor } from "../assistant/talk";
 import type { Core } from "../core/core";
 import { onLeave } from "../core/leave";
+import { plainText } from "../util/text";
+import { createConversation, type Conversation } from "./conversation";
 import { createDictation, type Dictation, type Recorder, type Speech, type VoiceProblem } from "./dictation";
 
 const LEVEL_MS = 90;
@@ -108,7 +114,40 @@ export function dictationFor(core: Core): Dictation {
   if (current?.core !== core) current = { core, dictation: createDictation({ speech: expoSpeech, recorder: phoneRecorder(), transcribe: (bytes) => core.api().transcribe(bytes, "audio/m4a") }) };
   return current.dictation;
 }
+const plainly = (text: string) => new Promise<void>((resolve) => Speaker.speak(plainText(text), { language: "en-US", rate: 1, onDone: () => resolve(), onStopped: () => resolve(), onError: () => resolve() }));
+
+let talking: { core: Core; conversation: Conversation } | undefined;
+/** Talking back and forth, for whoever is signed in. */
+export function conversationFor(core: Core): Conversation {
+  if (talking?.core !== core) {
+    const { data, assistant } = core;
+    talking = {
+      core,
+      conversation: createConversation({
+        dictation: dictationFor(core),
+        hints: () => hintsFrom(data),
+        pauseMs: () => data.get().prefs.pause * 1000,
+        async send(text) {
+          const { focusId, threadId: open } = useCompose.getState();
+          const threadId = threadFor(assistant, open, text);
+          const before = new Set(data.get().messages.keys());
+          await assistant.send({ text, focusId, threadId });
+          const answer = [...data.get().messages.values()].filter((m) => m.role === "assistant" && m.thread === threadId && !before.has(m.id)).at(-1);
+          return answer && (answer.content || "Done.");
+        },
+        speak: async (text) => (data.get().prefs.aloud ? plainly(text) : undefined),
+        hush: () => void Speaker.stop(),
+      }),
+    };
+  }
+  return talking.conversation;
+}
+// Nobody expects the microphone to stay on once they have left.
+AppState.addEventListener("change", (state) => state === "background" && talking?.conversation.stop());
+
 onLeave(() => {
+  talking?.conversation.stop();
+  talking = undefined;
   current?.dictation.cancel();
   current = undefined;
 });

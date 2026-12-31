@@ -12,6 +12,7 @@ import {
   type ChatRequest,
   type EntryOp,
   type Mode,
+  type Op,
   type StreamEvent,
   type Turn,
 } from "@pa/shared";
@@ -19,6 +20,7 @@ import { type StoredPhoto } from "../api/client";
 import { ApiError } from "../api/http";
 import { worldOf, type Data } from "../data/data";
 import type { LocalMessage, LocalPhoto } from "../data/storage";
+import { nameFor } from "./thread";
 
 export type Problem = NonNullable<LocalMessage["problem"]>;
 
@@ -37,6 +39,7 @@ type Deps = {
   data: Data;
   chat(req: ChatRequest, onEvent: (event: StreamEvent) => void, signal?: AbortSignal): Promise<void>;
   upload(photo: LocalPhoto): Promise<StoredPhoto>;
+  me?(): string | undefined;
 };
 
 /** For an answer that asked for changes and turned out to need none. */
@@ -57,7 +60,7 @@ function recap(changes: Change[]): string {
     groups.set(verb, [...(groups.get(verb) ?? []), c.title ?? "an item"]);
   }
   // Its own words may have promised it. This is what the card said.
-  const missed = changes.flatMap((c) => (c.unread ? [`${c.unread.remind ? "A reminder" : "A date"} was NOT set for ${c.title ?? "an item"}: "${c.unread.remind ?? c.unread.due ?? c.unread.day}" wasn't clear.`] : []));
+  const missed = changes.flatMap((c) => (c.unread ? [`${c.unread.track !== undefined ? "Tracking" : c.unread.remind ? "A reminder" : "A date"} was NOT set for ${c.title ?? "an item"}: "${c.unread.track ?? c.unread.remind ?? c.unread.due ?? c.unread.day}" wasn't clear.`] : []));
   const did = groups.size ? `You ${[...groups].map(([verb, titles]) => `${verb} ${titles.join(", ")}`).join("; ")}.` : "";
   return did || missed.length ? `(${[did, ...missed].filter(Boolean).join(" ")})` : "";
 }
@@ -71,14 +74,14 @@ function problemOf(e: unknown): Problem {
 }
 
 /** Sends messages, one at a time, and turns the answers into changes. Whatever can't be answered now waits its turn. */
-export function createAssistant({ data, chat, upload }: Deps) {
+export function createAssistant({ data, chat, upload, me }: Deps) {
   const store = createStore<{ draft?: Draft }>(() => ({}));
   const zone = () => zoneFor(data.get().settings.tz);
 
   /** Asks the server and passes on each action and piece of text. */
-  async function converse(p: { mode: Mode; text: string; focusId?: string; photos?: StoredPhoto[]; answering?: string; written?: Date; signal?: AbortSignal }, on: { action(a: Action): void; text(d: string): void }): Promise<string | undefined> {
+  async function converse(p: { mode: Mode; text: string; focusId?: string; thread?: string; photos?: StoredPhoto[]; answering?: string; written?: Date; signal?: AbortSignal }, on: { action(a: Action): void; text(d: string): void }): Promise<string | undefined> {
     const s = data.get();
-    const past = [...s.messages.values()].filter((m) => !m.state && m.id !== p.answering).sort(byTime).slice(-HISTORY);
+    const past = [...s.messages.values()].filter((m) => !m.state && !m.deleted_at && m.thread === p.thread && m.id !== p.answering).sort(byTime).slice(-HISTORY);
     const turns = past.map((m): Turn => {
       const receipt = m.receipt?.undone ? "(They undid this.)" : recap(m.receipt?.changes ?? []);
       return { role: m.role, text: [m.content, receipt].filter(Boolean).join(" ") || (m.role === "user" ? "(a photo)" : "(nothing to say)") };
@@ -131,6 +134,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
           entries: [...data.get().entries.values(), ...images.map((op) => applySet(undefined, op.id, op.set, op.at))],
           links: data.get().links.values(),
           settings: data.get().settings,
+          me: me?.(),
           zone: zone(),
           now: data.now(),
           written,
@@ -140,7 +144,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
           focusId: message.focusId,
         }));
       const model = await converse(
-        { mode: "chat", text: message.content, focusId: message.focusId, photos, answering: message.id, written },
+        { mode: "chat", text: message.content, focusId: message.focusId, thread: message.thread, photos, answering: message.id, written },
         {
           action(a) {
             if (a.do === "show") draft.blocks = [...draft.blocks, a.block];
@@ -157,12 +161,13 @@ export function createAssistant({ data, chat, upload }: Deps) {
         },
       );
       const { ops, changes } = resolve().finish();
+      const thread = message.thread ? { thread: message.thread } : {};
       const receipt = changes.length || draft.blocks.length ? { changes, summary: summarise(changes), ...(draft.blocks.length ? { blocks: draft.blocks } : {}) } : undefined;
       data.apply([
         ...images,
         ...ops,
-        { t: "message", id: message.id, role: "user", content: message.content, at },
-        { t: "message", id: data.newId(), role: "assistant", content: draft.text.trim() || (receipt ? "" : ALREADY), ...(receipt ? { receipt } : {}), ...(model ? { model } : {}), at: after(at, data.now()) },
+        { t: "message", id: message.id, role: "user", content: message.content, ...thread, at },
+        { t: "message", id: data.newId(), role: "assistant", content: draft.text.trim() || (receipt ? "" : ALREADY), ...(receipt ? { receipt } : {}), ...(model ? { model } : {}), ...thread, at: after(at, data.now()) },
       ]);
       return undefined;
     } catch (e) {
@@ -198,7 +203,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
   return {
     store,
     resume,
-    send(p: { text: string; photos?: LocalPhoto[]; focusId?: string }): Promise<void> {
+    send(p: { text: string; photos?: LocalPhoto[]; focusId?: string; threadId?: string }): Promise<void> {
       const content = p.text.trim();
       if (!content && !p.photos?.length) return Promise.resolve();
       data.saveMessage({
@@ -209,6 +214,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
         state: "queued",
         ...(p.photos?.length ? { photos: p.photos } : {}),
         ...(p.focusId ? { focusId: p.focusId } : {}),
+        ...(p.threadId ? { thread: p.threadId } : {}),
       });
       return resume();
     },
@@ -219,6 +225,23 @@ export function createAssistant({ data, chat, upload }: Deps) {
       if (!m?.receipt || m.receipt.undone) return;
       const ops = undoOps(m.receipt.changes, worldOf(data.get()), data.now().toISOString());
       data.apply([...ops, { t: "message", id: m.id, role: m.role, content: m.content, receipt: { ...m.receipt, undone: true }, ...(m.model ? { model: m.model } : {}), at: m.created_at }]);
+    },
+
+    /** Starts another conversation. They all share the same memory. */
+    begin(text: string): string {
+      const id = data.newId();
+      data.apply([{ t: "entry", id, set: { kind: "thread", title: nameFor(text) }, at: data.now().toISOString() }]);
+      return id;
+    },
+    /** Removes the words of a conversation for good. What was saved from them stays. */
+    clear(threadId: string | undefined): void {
+      const at = data.now().toISOString();
+      const own = [...data.get().messages.values()].filter((m) => m.thread === threadId && !m.deleted_at);
+      for (const m of own) if (m.state) data.dropMessage(m.id);
+      data.apply([
+        ...own.filter((m) => !m.state).map((m): Op => ({ t: "message", id: m.id, role: m.role, content: "", deleted: true, at })),
+        ...(threadId ? [{ t: "entry", id: threadId, set: { deleted: true }, at } as Op] : []),
+      ]);
     },
 
     /** Asks for something that isn't part of the conversation: a brief, a plan, steps. Changes nothing by itself. */

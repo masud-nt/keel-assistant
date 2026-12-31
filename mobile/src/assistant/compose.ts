@@ -13,9 +13,9 @@ export const MAX_PHOTOS = 4;
 export const MAX_TEXT = 12_000;
 
 /** What is being written to the assistant. It outlives the screen, so closing it by accident loses nothing. */
-type Compose = { text: string; photos: LocalPhoto[]; /** Photos still being prepared. */ preparing: number; focusId?: string };
+type Compose = { text: string; photos: LocalPhoto[]; /** Photos still being prepared. */ preparing: number; focusId?: string; /** The conversation that is open. None is the main one. */ threadId?: string };
 export const useCompose = create<Compose>(() => ({ text: "", photos: [], preparing: 0 }));
-onLeave(() => useCompose.setState({ text: "", photos: [], preparing: 0, focusId: undefined }));
+onLeave(() => useCompose.setState({ text: "", photos: [], preparing: 0, focusId: undefined, threadId: undefined }));
 
 const AFTER_TYPING = 600;
 /** Brings back what was being written when the app was closed, and keeps it safe from then on. Returns how to stop. */
@@ -46,12 +46,13 @@ export function addText(text: string): boolean {
   return whole.length <= MAX_TEXT;
 }
 export const setFocus = (focusId: string | undefined) => useCompose.setState({ focusId });
+export const openThread = (threadId: string | undefined) => useCompose.setState({ threadId });
 export const removePhoto = (uri: string) => useCompose.setState((s) => ({ photos: s.photos.filter((p) => p.uri !== uri) }));
 /** Hands over what was written and starts a new page. What it is about stays the same. */
-export function takeCompose(): Pick<Compose, "text" | "photos" | "focusId"> {
-  const { text, photos, focusId } = useCompose.getState();
+export function takeCompose(): Pick<Compose, "text" | "photos" | "focusId" | "threadId"> {
+  const { text, photos, focusId, threadId } = useCompose.getState();
   useCompose.setState({ text: "", photos: [] });
-  return { text, photos, focusId };
+  return { text, photos, focusId, threadId };
 }
 
 export async function addPhotos(picked: Picked[]): Promise<void> {
