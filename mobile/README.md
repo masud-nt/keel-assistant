@@ -7,7 +7,7 @@ Expo SDK 58, React Native 0.88. Talks only to the server in `worker/`.
 npm run build:apk
 ```
 The result is `dist/keel-<version>.apk`, ready to send to someone. The script
-1. writes the server's address into `.env.local`. Nothing secret goes into the app: everyone signs in.
+1. takes the server's address from `PUBLIC_URL` in the `.env` at the top of the repository ([self-hosting guide](../docs/self-hosting.md)) and writes it into `.env.local`. Nothing secret goes into the app: everyone signs in.
 2. makes the Android project from `app.json` and builds it for 64-bit and 32-bit phones.
 3. signs it with Keel's own key and looks inside the result: right key, right server, alarm sound present, nothing from `.secrets/`.
 

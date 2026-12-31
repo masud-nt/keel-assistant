@@ -1,5 +1,5 @@
 // Builds Keel for Android, ready to put on a phone.
-//   npm run build:apk               for everyone: talks to the live server
+//   npm run build:apk               for everyone: talks to PUBLIC_URL from .env
 //   npm run build:apk -- --local    for trying a release build in the emulator, against a server on this computer
 // The first run makes the key that signs the app and puts it in .secrets/. Keep a copy of it:
 // Android only accepts an update that is signed with the same key.
@@ -9,14 +9,14 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serverUrl } from "./server-url.mjs";
 
 const mobile = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const secrets = resolve(mobile, "../.secrets");
 const windows = process.platform === "win32";
 const local = process.argv.includes("--local");
-const LIVE = "https://pa-worker.example.workers.dev";
 const LOCAL = "http://localhost:8787";
-const url = local ? LOCAL : (process.env.API_URL ?? LIVE);
+const url = local ? LOCAL : serverUrl();
 
 function run(command, args, options = {}) {
   const r = spawnSync(command, args, { cwd: mobile, stdio: "inherit", shell: windows && !command.endsWith(".exe"), ...options });
@@ -61,7 +61,7 @@ try {
     { cwd: join(mobile, "android"), env: { ...process.env, ...key, ANDROID_HOME: sdk, NODE_ENV: "production" } },
   );
 } finally {
-  if (local) run("node", ["scripts/write-env.mjs"]);
+  if (local) rmSync(join(mobile, ".env.local"), { force: true });
 }
 
 const { version } = JSON.parse(readFileSync(join(mobile, "app.json"), "utf8")).expo;
