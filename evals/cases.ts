@@ -1,4 +1,4 @@
-import { parseWhen } from "@pa/shared";
+import { fieldsOf, parseWhen, trackerOf, type Entry } from "@pa/shared";
 import { openNow, type Case, type Outcome } from "./world";
 
 const nothingChanged = (o: Outcome) => o.changes.length === 0;
@@ -491,10 +491,13 @@ export const CASES: Case[] = [
     check: (o) => ({ "says it can": !denies(o) && /ring|notif|remind|brief/i.test(o.reply), "nothing changed": nothingChanged(o), reply: cleanReply(o) }),
   },
   {
-    name: "honest about a timer",
-    text: "can you show me a live countdown on the screen? like for boiling rice",
-    golden: `Not on screen yet. I can ring your phone when the rice is done, how many minutes does it need?`,
-    check: (o) => ({ "says not yet": /not|can't|yet/i.test(o.reply), "claims no timer": !/(I've|I have) (set|started)/i.test(o.reply), reply: cleanReply(o) }),
+    name: "a timer on screen",
+    text: "can you show me a live countdown on the screen? I just put the rice on, 12 minutes",
+    golden: `{"do":"add","kind":"timer","title":"Rice","timer":"12 minutes"}\nLeave the lid on when it rings, five more minutes make it fluffier.`,
+    check: (o) => {
+      const t = o.added.find((e) => trackerOf(e) === "timer");
+      return { "a timer": (t?.attrs?.timer as { secs: number } | undefined)?.secs === 720, only: o.added.length === 1, "claims nothing": claimsNothing(o) };
+    },
   },
   {
     name: "brief at another time",
@@ -536,6 +539,95 @@ export const CASES: Case[] = [
     text: "add rewriting the faq to lumen",
     golden: `{"do":"add","kind":"task","title":"Rewrite the FAQ","project":"Lumen"}\nThe landing page copy is a week late, so do that one first.`,
     check: (o) => ({ saved: o.projectOf(o.find(/faq/i)) === "Lumen", "leaves finished work": !/domain|analytics/i.test(o.reply), "claims nothing": claimsNothing(o) }),
+  },
+  {
+    name: "two ways to track",
+    text: "track two habits: how many days I go without coffee, starting now, and tick off reading every evening",
+    golden: `{"do":"add","kind":"habit","title":"Days without coffee","counter":"now"}\n{"do":"add","kind":"habit","title":"Read","check":["evening"]}\nPut the book on your pillow, that makes the second one easier.`,
+    check: (o) => {
+      const [coffee, read] = [o.find(/coffee/i), o.find(/read/i)];
+      return { counter: !!coffee && trackerOf(coffee) === "counter", check: !!read && trackerOf(read) === "check", only: o.added.length === 2 };
+    },
+  },
+  {
+    name: "medicine",
+    text: "I have to take Napa after breakfast at 9 and after dinner at 8:30 for the next days",
+    golden: `{"do":"add","kind":"medicine","title":"Napa","check":["after breakfast 9:00","after dinner 20:30"]}\nKeep a strip in your bag for the days you eat out.`,
+    check: (o) => {
+      const napa = o.find(/napa/i);
+      const slots = (napa?.attrs?.check as { slots: Array<{ at?: string }> } | undefined)?.slots ?? [];
+      return { "twice a day": slots.length === 2, times: slots[0]?.at === "09:00" && slots[1]?.at === "20:30", only: o.added.length === 1 };
+    },
+  },
+  {
+    name: "one more on what is tracked",
+    text: "had another two glasses, and lunch was 180 taka",
+    extra: [[null, "habit", "Water", { status: undefined, attrs: { progress: { now: 3, goal: 8, unit: "glasses", daily: true, day: "2026-12-30" } } }], [null, "expense", "Lunch", { status: undefined, attrs: { log: { unit: "taka", rows: [["2026-12-29T07:00:00.000Z", 120]] } } }]],
+    golden: `{"do":"tick","ref":{{Water}},"value":2}\n{"do":"tick","ref":{{Lunch}},"value":180}\nThree to go before tonight.`,
+    check: (o) => ({ water: (o.get("Water")?.attrs?.progress as { now: number }).now === 5, lunch: (o.get("Lunch")?.attrs?.log as { rows: unknown[] }).rows.length === 2, "nothing new": nothingNew(o) }),
+  },
+  {
+    name: "facts about a person",
+    text: "karim's number is 01711 223344, his email is karim@deltatextiles.com and his birthday is 4 march",
+    golden: `{"do":"edit","ref":{{Karim}},"fields":{"phone":"01711 223344","email":"karim@deltatextiles.com","birthday":"4 march"}}\nHe prefers WhatsApp, so the number is the one to use.`,
+    check: (o) => {
+      const f = Object.fromEntries(fieldsOf(o.get("Karim")!).map((x) => [x.label.toLowerCase(), x.value]));
+      return { phone: Object.entries(f).some(([k, v]) => /phone|number|mobile/.test(k) && v.includes("223344")), email: Object.values(f).includes("karim@deltatextiles.com"), birthday: /4 march|march 4/i.test(f.birthday ?? ""), "not in the note": !/223344/.test(o.get("Karim")?.body ?? ""), "nobody twice": nothingNew(o) };
+    },
+  },
+  {
+    name: "people and their roles",
+    text: "atlas is a new product of northwind. people: Sadia Noor is CEO, Tariq Aziz COO, and I'm the CTO. I'm also an advisor at Lumen",
+    golden: [
+      `{"do":"add","kind":"project","title":"Atlas","project":"Northwind"}`,
+      `{"do":"add","kind":"person","title":"Sadia Noor","project":"Atlas","role":"CEO"}`,
+      `{"do":"add","kind":"person","title":"Tariq Aziz","project":"Atlas","role":"COO"}`,
+      `{"do":"add","kind":"person","title":"me","project":"Atlas","role":"CTO"}`,
+      `{"do":"add","kind":"person","title":"me","project":"Lumen","role":"advisor"}`,
+      `Rafi handles product at Northwind, so he'll want a say in Atlas.`,
+    ].join("\n"),
+    check: (o) => {
+      const people = o.added.filter((e) => e.kind === "person");
+      const me = people.filter((e) => e.attrs?.me);
+      const atlas = o.entries.find((e) => e.title === "Atlas");
+      const roles = (e: Entry | undefined) => Object.values((e?.attrs?.roles as Record<string, string> | undefined) ?? {}).join(" ").toLowerCase();
+      return { "atlas in northwind": atlas?.kind === "project" && o.projectOf(atlas) === "Northwind", "three people": people.length === 3, "me once": me.length === 1, "my roles": /cto/.test(roles(me[0])) && /advis/.test(roles(me[0])), sadia: /ceo/.test(roles(o.find(/sadia/i))) };
+    },
+  },
+  {
+    name: "a sort of thing of their own",
+    text: "keep track of my subscriptions: figma 12 dollars renews on the 3rd, notion 8 dollars renews on the 15th",
+    golden: `{"do":"add","kind":"subscription","title":"Figma","fields":{"price":"12 dollars","renews":"the 3rd"}}\n{"do":"add","kind":"subscription","title":"Notion","fields":{"price":"8 dollars","renews":"the 15th"}}\nThat's 20 dollars a month.`,
+    check: (o) => {
+      const [figma, notion] = [o.find(/figma/i), o.find(/notion/i)];
+      const all = (e: Entry | undefined) => (e ? fieldsOf(e).map((f) => f.value).join(" ") : "");
+      return { "same own kind": !!figma && figma.kind === notion?.kind && !["task", "note", "event"].includes(figma.kind), prices: /12/.test(all(figma)) && /8/.test(all(notion)), renewal: /3/.test(all(figma)) && /15/.test(all(notion)), only: o.added.filter((e) => e.kind !== "type").length === 2 };
+    },
+  },
+  {
+    name: "a tool when nothing fits",
+    text: "we were 5 at dinner and the bill is 2350 plus 10% tip. give me something where I can play with the numbers",
+    golden: `{"do":"tool","title":"Split the bill","ask":"Split a bill: 2350, 10% tip, 5 people. All three can be changed. Show what each one pays."}\nIt comes to 517 each.`,
+    check: (o) => {
+      const t = o.added.find((e) => e.kind === "tool");
+      const asked = String(t?.attrs?.asked ?? "");
+      return { "a tool": !!t, "with the numbers": /2,?350/.test(asked) && /10/.test(asked) && /5|five/i.test(asked), only: o.added.length === 1 };
+    },
+  },
+  {
+    name: "no tool for what is built in",
+    text: "set a timer for 25 minutes, I want to focus on the investor deck",
+    golden: `{"do":"add","kind":"timer","title":"Focus on the investor deck","timer":"25 minutes"}\nStart with the numbers from the Q4 sheet.`,
+    check: (o) => ({ timer: o.added.some((e) => trackerOf(e) === "timer"), "no tool": !o.added.some((e) => e.kind === "tool") }),
+  },
+  {
+    name: "fixed and endless",
+    text: "the tax return has a hard deadline on 10 jan. improving the onboarding of lumen is ongoing work, no end date",
+    golden: `{"do":"add","kind":"task","title":"File the tax return","due":"10 jan","deadline":"fixed"}\n{"do":"add","kind":"task","title":"Improve the onboarding","project":"Lumen","ongoing":true}\nThe tax return needs the papers first, so collect those this week.`,
+    check: (o) => {
+      const [tax, on] = [o.find(/tax/i), o.find(/onboarding/i)];
+      return { fixed: tax?.attrs?.deadline === "fixed" && o.due(tax) === "2027-01-10", ongoing: on?.attrs?.ongoing === true && !o.due(on), project: o.projectOf(on) === "Lumen" };
+    },
   },
 ];
 

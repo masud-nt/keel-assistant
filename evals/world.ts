@@ -110,7 +110,7 @@ export function outcome(c: Case, events: StreamEvent[]): Outcome {
   const { entries: before, links: linksBefore } = baseWorld(c.extra);
   const actions = events.flatMap((e) => (e.e === "action" ? [e.action] : []));
   let n = 0;
-  const { ops, changes } = resolveActions(actions, { entries: before, links: linksBefore, zone, now: new Date(c.now ?? NOW), newId: () => `new${n++}`, cause: "m", focusId: c.focus && slug(c.focus), settings: SETTINGS });
+  const { ops, changes } = resolveActions(actions, { entries: before, links: linksBefore, zone, now: new Date(c.now ?? NOW), newId: () => `new${n++}`, cause: "m", focusId: c.focus && slug(c.focus), settings: SETTINGS, me: "Maya Rahman" });
   const entries = new Map(before.map((e) => [e.id, e]));
   const links = new Map(linksBefore.map((l) => [l.id, l]));
   for (const op of ops) {
@@ -119,7 +119,7 @@ export function outcome(c: Case, events: StreamEvent[]): Outcome {
   }
   const known = new Map(before.map((e) => [e.id, e]));
   const live = [...entries.values()].filter((e) => !e.deleted_at);
-  const added = live.filter((e) => !known.has(e.id) && e.kind !== "project");
+  const added = live.filter((e) => !known.has(e.id) && e.kind !== "project" && e.kind !== "type");
   const local = (iso: string | undefined) => {
     if (!iso) return undefined;
     const t = zone.toLocal(iso);
