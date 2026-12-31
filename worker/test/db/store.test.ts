@@ -242,3 +242,45 @@ it("keeps when things were done, from before that was written down", async () =>
   await db.query(SCHEMA);
   expect((await all(me)).entries.find((e) => e.id === ids[0])!.updated_at).toBe(seen);
 });
+
+describe("conversations and things that go on", () => {
+  it("a message keeps its conversation, also when it is saved again without one, and its words go for good", async () => {
+    const me = someone();
+    const [m, th] = [newId(), newId()];
+    await store.sync(me, [{ t: "message", id: m, role: "user", content: "secret", thread: th, at }], null, 100);
+    await store.sync(me, [{ t: "message", id: m, role: "user", content: "secret", at }], null, 100);
+    expect((await all(me)).messages[0]).toMatchObject({ thread: th, content: "secret" });
+    const r = await store.sync(me, [{ t: "message", id: m, role: "user", content: "", deleted: true, at }], null, 100);
+    expect(r.rejected).toEqual([]);
+    expect(r.messages[0]).toMatchObject({ content: "" });
+    expect(r.messages[0].deleted_at).toBeTruthy();
+  });
+  it("whatever goes on comes back as it went in", async () => {
+    const me = someone();
+    const id = newId();
+    const attrs = {
+      check: { slots: [{ name: "dinner", at: "20:00" }], marks: { "2026-12-30": [null, 1, 0] } },
+      log: { unit: "taka", rows: [[at, 120.5]] },
+      timer: { secs: 360, end: at },
+      f_phone: "01711 000000",
+      roles: { abc: "CEO" },
+      html: "<p>$x `a` \\n</p><script>1</script>",
+      data: { list: [{ a: null }], n: 0 },
+    };
+    const r = await store.sync(me, [add(id, { kind: "habit", title: "x", attrs })], null, 100);
+    expect(r.rejected).toEqual([]);
+    expect(r.entries[0].attrs).toEqual(attrs);
+  });
+});
+
+it("keeps a message for later when the database hasn't got the new fields yet", async () => {
+  const conn = await freshDb();
+  const old = createDb(conn);
+  await old.query("REMOVE FIELD thread ON message; REMOVE FIELD deleted_at ON message;");
+  const id = newId();
+  const send = () => createStore(old).sync("a", [{ t: "message", id, role: "user", content: "hi", thread: newId(), at }], null, 10);
+  await expect(send()).rejects.toThrow(/no such field/i);
+  expect((await createStore(old).sync("a", [{ t: "message", id: newId(), role: "user", content: "main", at }], null, 10)).rejected).toEqual([]);
+  await old.query(SCHEMA);
+  expect((await send()).rejected).toEqual([]);
+});

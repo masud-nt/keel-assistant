@@ -198,3 +198,18 @@ describe("POST /admin/migrate", () => {
     expect(await db.store.unembedded("me", 100)).toEqual([]);
   });
 });
+
+describe("/tool", () => {
+  it("hands over a tool, answers its questions, and says when nothing came of it", async () => {
+    output = "```html\n<p id=\"a\"></p><script>1</script>\n```";
+    const made = await post("/tool", { ask: "split a bill" });
+    expect([made.res.status, await made.res.json()]).toEqual([200, { html: '<p id="a"></p><script>1</script>', model: "m1" }]);
+    output = "Paris.";
+    expect(await (await post("/tool", { question: "capital of France?" })).res.json()).toEqual({ text: "Paris." });
+    expect((await post("/tool", { ask: "x" })).res.status).toBe(422);
+    output = new Error("4006: daily free allocation of neurons");
+    expect((await post("/tool", { ask: "x" })).res.status).toBe(429);
+    expect((await post("/tool", {})).res.status).toBe(400);
+    expect((await req("/tool", { method: "POST", body: "{}" })).res.status).toBe(401);
+  });
+});

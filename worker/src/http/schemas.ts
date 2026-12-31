@@ -30,7 +30,7 @@ const cause = z.string().max(60).optional();
 const op = z.discriminatedUnion("t", [
   z.object({ t: z.literal("entry"), id, set: entrySet, at: instant, cause }),
   z.object({ t: z.literal("link"), id, from: id, to: id, relation: words(40).min(1), at: instant, deleted: z.boolean().optional(), cause }),
-  z.object({ t: z.literal("message"), id, role: z.enum(["user", "assistant"]), content: words(20_000), receipt: z.any().optional(), model: words(100).optional(), at: instant }),
+  z.object({ t: z.literal("message"), id, role: z.enum(["user", "assistant"]), content: words(20_000), receipt: z.any().optional(), model: words(100).optional(), thread: id.optional(), deleted: z.boolean().optional(), at: instant }),
   z.object({ t: z.literal("settings"), set: settings, at: instant }),
 ]);
 
@@ -43,7 +43,7 @@ export const SyncBody = z.object({
 
 const item = z.object({
   id,
-  group: z.enum(["focus", "today", "overdue", "upcoming", "waiting", "someday", "done", "related"]),
+  group: z.enum(["focus", "today", "overdue", "upcoming", "waiting", "someday", "tracking", "done", "related"]),
   kind: words(40),
   title: words(500),
   project: words(500).optional(),
@@ -52,6 +52,10 @@ const item = z.object({
   priority: z.enum(PRIORITIES).optional(),
   repeat: words(60).optional(),
   brief: z.literal(true).optional(),
+  deadline: z.enum(["fixed", "flexible"]).optional(),
+  ongoing: z.literal(true).optional(),
+  state: words(200).optional(),
+  fields: z.record(words(60), words(200)).optional(),
   people: z.array(words(100)).max(10).optional(),
   note: words(4000).optional(),
   photo: z.literal(true).optional(),
@@ -70,6 +74,7 @@ export const ChatBody = z
       tz: words(60),
       items: z.array(item).max(MAX_CONTEXT_ITEMS),
       projects: z.array(words(200)).max(60),
+      types: z.array(z.object({ name: words(60), fields: z.array(words(60)).max(20) })).max(20).optional(),
       about: z.array(words(400)).max(30),
       turns: z.array(z.object({ role: z.enum(["user", "assistant"]), text: words(1000) })).max(12),
       rhythm: z.object({ brief: rhythm, review: rhythm }).optional(),
@@ -81,5 +86,9 @@ export const ChatBody = z
   .refine((b) => JSON.stringify(b.context).length <= MAX_CONTEXT, "context too long")
   .refine((b) => b.mode !== "chat" || b.text || b.photos?.length, "text or photos required") as unknown as z.ZodType<ChatRequest, unknown>;
 
+export const ToolBody = z.union([
+  z.object({ ask: words(4000).min(1), html: words(30_000).optional(), problems: z.array(words(300)).max(8).optional() }),
+  z.object({ question: words(2000).min(1) }),
+]);
 export const SearchBody = z.object({ query: words(500).min(1), k: z.number().int().min(1).max(20).default(8) });
 export const SettingsBody = settings;

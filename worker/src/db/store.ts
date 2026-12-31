@@ -60,7 +60,10 @@ function statements(op: Op, i: number): string[] {
     case "message":
       return [
         guard(`type::record("message", ${o}.id)`),
-        `UPSERT type::record("message", ${o}.id) SET owner = $owner, role = ${o}.role, content = ${o}.content, receipt = ${o}.receipt, model = ${o}.model, processed = true, created_at = created_at ?? <datetime>${o}.at RETURN NONE`,
+        // The newer fields are only named when they are used, so this also works on a database that hasn't been moved on yet.
+        op.deleted
+          ? `UPSERT type::record("message", ${o}.id) SET owner = $owner, role = ${o}.role, content = "", receipt = NONE, deleted_at = time::now(), created_at = created_at ?? <datetime>${o}.at RETURN NONE`
+          : `UPSERT type::record("message", ${o}.id) SET owner = $owner, role = ${o}.role, content = ${o}.content, receipt = ${o}.receipt, model = ${o}.model, ${op.thread ? `thread = ${o}.thread, ` : ""}processed = true, created_at = created_at ?? <datetime>${o}.at RETURN NONE`,
       ];
     case "settings":
       return [`UPSERT type::record("settings", $owner) MERGE object::extend(${o}.set, { owner: $owner }) RETURN NONE`];
@@ -74,6 +77,9 @@ const transaction = (parts: string[]) => `BEGIN; ${parts.map((s) => `${s};`).joi
  * after any other error it keeps its changes and sends them again.
  */
 const REFUSED = /forbidden|must conform|couldn't coerce|could not cast|no such field|incorrect arguments/i;
+/** A field this server knows and the database doesn't yet: the schema is still on its way, and trying again will help. */
+const AHEAD = /no such field/i;
+const refused = (op: Op | undefined, error: string) => REFUSED.test(error) && !((!op || op.t === "message") && AHEAD.test(error));
 /** Two requests touched the same thing at once: an edit, say, and the embedding of the one before. */
 const COLLIDED = /transaction conflict|can be retried/i;
 const TRIES = 6;
@@ -119,7 +125,7 @@ export function createStore(db: Db): Store {
       const rejected: string[] = [];
       const failed = causes(results.slice(0, -PULLS));
       if (failed.length) {
-        if (!failed.some((e) => REFUSED.test(e))) throw new DbError(failed[0]);
+        if (!failed.some((e) => refused(undefined, e))) throw new DbError(failed[0]);
         // One bad change undid the whole batch. Save each on its own, to keep the good ones and name the bad.
         results = await save(parts.map(transaction).join(" "));
         let at = 0;
@@ -128,7 +134,7 @@ export function createStore(db: Db): Store {
           const errors = causes(results.slice(at, at + size));
           at += size;
           if (!errors.length) return;
-          if (!REFUSED.test(errors[0])) throw new DbError(errors[0]);
+          if (!refused(op, errors[0])) throw new DbError(errors[0]);
           console.warn("change refused", op.t, errors[0]);
           rejected.push(op.t === "settings" ? "settings" : op.id);
         });
@@ -212,7 +218,7 @@ function toLink(r: Row): Link {
   return compact({ id: r.key, from: r.from_id, to: r.to_id, relation: r.relation, updated_at: millis(r.uts), deleted_at: r.deleted_at && millis(r.deleted_at) }) as Link;
 }
 function toMessage({ key, sid, uts, owner, ...r }: Row): Message {
-  return compact({ ...r, id: key, created_at: millis(r.created_at), updated_at: millis(uts) }) as Message;
+  return compact({ ...r, id: key, created_at: millis(r.created_at), updated_at: millis(uts), deleted_at: r.deleted_at && millis(r.deleted_at) }) as Message;
 }
 function toSettings(r: Row | undefined): Settings {
   return compact({ tz: r?.tz ?? "UTC", brief_time: r?.brief_time, review_time: r?.review_time }) as Settings;

@@ -5,12 +5,13 @@ import { AUDIO_MIMES, MAX_AUDIO_BYTES, minutesOf, TranscribeError } from "../ai/
 import { entryText } from "../ai/embed";
 import { count, photosOf } from "../accounts/members";
 import { BadCursorError, type Store } from "../db/store";
-import { answer, type CallModel } from "../engine/run";
+import { answer, type CallModel, errorCode } from "../engine/run";
+import { answerTool, writeTool } from "../engine/tool";
 import type { Env } from "../env";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, newMediaKey, ownsKey, thumbKeyFor } from "../media/keys";
 import { accounts } from "./accounts";
 import { giveBack, maintenance, member, withinLimit, type App, type C } from "./auth";
-import { ChatBody, SearchBody, SyncBody } from "./schemas";
+import { ChatBody, SearchBody, SyncBody, ToolBody } from "./schemas";
 
 export type Deps = {
   store(env: Env): Store;
@@ -28,6 +29,8 @@ const LOOKUP_MS = 900;
 const EMBED_BATCH = 32;
 /** For each member. Everyone shares 10 GB. */
 const DAILY_PHOTOS = 100;
+/** A tool takes about as much of the allowance as this many messages. */
+const TOOL_COSTS = 3;
 
 export async function readBody<T>(c: C, schema: z.ZodType<T, unknown>): Promise<T> {
   let raw: unknown;
@@ -101,6 +104,26 @@ export function createApp(deps: Deps, extend?: (app: Hono<App>) => void) {
     if (!allowed) return c.json({ error: "daily_limit" }, 429);
     const seen = images.filter((x): x is string => !!x);
     return stream(answer(req, { models: model ? [model] : modelsFor(c.env, seen.length > 0), call: deps.call(c.env, params), images: seen, extra }), () => giveBack(c));
+  });
+
+  /** Writes a small tool, or answers a question one of them asks. */
+  app.post("/tool", async (c) => {
+    const req = await readBody(c, ToolBody);
+    const { model } = dev(c);
+    const by = "question" in req ? 1 : TOOL_COSTS;
+    if (!(await withinLimit(c, by))) return c.json({ error: "daily_limit" }, 429);
+    const models = model ? [model] : (c.env.TOOL_MODELS ?? c.env.ASSISTANT_MODELS).split(",").map((m) => m.trim()).filter(Boolean);
+    try {
+      if ("question" in req) return c.json({ text: await answerTool(req.question, models[0], deps.call(c.env)) });
+      const made = await writeTool(req, models, deps.call(c.env));
+      if (made) return c.json(made);
+      giveBack(c, by);
+      return c.json({ error: "no_tool" }, 422);
+    } catch (e) {
+      giveBack(c, by);
+      const quota = errorCode(e) === "quota";
+      return c.json({ error: quota ? "quota" : "unavailable" }, quota ? 429 : 503);
+    }
   });
 
   app.post("/sync", async (c) => {

@@ -63,6 +63,8 @@ DEFINE FIELD OVERWRITE receipt    ON message TYPE option<object> FLEXIBLE;
 DEFINE FIELD OVERWRITE processed  ON message TYPE bool DEFAULT true;
 DEFINE FIELD OVERWRITE partial    ON message TYPE option<bool>;
 DEFINE FIELD OVERWRITE model      ON message TYPE option<string>;
+DEFINE FIELD OVERWRITE thread     ON message TYPE option<string>;
+DEFINE FIELD OVERWRITE deleted_at ON message TYPE option<datetime>;
 DEFINE FIELD OVERWRITE created_at ON message TYPE datetime VALUE $before OR $value OR time::now() READONLY;
 -- Optional, because SurrealDB won't add a required field to a table that already has rows. The UPDATE below fills it in.
 DEFINE FIELD OVERWRITE updated_at ON message TYPE option<datetime> VALUE time::now();
