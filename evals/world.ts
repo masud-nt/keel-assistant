@@ -5,6 +5,9 @@ export const TZ = "Asia/Dhaka";
 export const zone = zoneFor(TZ);
 export const NOW = "2026-12-30T11:00:00+06:00"; // a Wednesday
 
+/** When Keel comes by itself in this world. */
+export const SETTINGS = { tz: TZ, brief_time: "08:00", review_time: "21:00" };
+
 type Row = [project: string | null, kind: string, title: string, set?: EntrySet];
 const PROJECTS = ["Northwind", "Lumen", "Shop C", "Shop D", "Greenleaf", "Consulting"];
 const ROWS: Row[] = [
@@ -82,6 +85,8 @@ export type Outcome = {
   due(e: Entry | undefined): string | undefined;
   remind(e: Entry | undefined): string | undefined;
   entries: Entry[];
+  /** What they changed about Keel itself. */
+  settings: Partial<typeof SETTINGS>;
 };
 
 export function requestFor(c: Case): { request: ChatRequest; world: ReturnType<typeof baseWorld> } {
@@ -95,6 +100,7 @@ export function requestFor(c: Case): { request: ChatRequest; world: ReturnType<t
     now: new Date(c.now ?? NOW),
     focusId: c.focus && slug(c.focus),
     recentIds: (c.recent ?? []).map(slug),
+    settings: SETTINGS,
   });
   return { request: { mode: c.mode ?? "chat", text: c.text, context }, world };
 }
@@ -104,7 +110,7 @@ export function outcome(c: Case, events: StreamEvent[]): Outcome {
   const { entries: before, links: linksBefore } = baseWorld(c.extra);
   const actions = events.flatMap((e) => (e.e === "action" ? [e.action] : []));
   let n = 0;
-  const { ops, changes } = resolveActions(actions, { entries: before, links: linksBefore, zone, now: new Date(c.now ?? NOW), newId: () => `new${n++}`, cause: "m", focusId: c.focus && slug(c.focus) });
+  const { ops, changes } = resolveActions(actions, { entries: before, links: linksBefore, zone, now: new Date(c.now ?? NOW), newId: () => `new${n++}`, cause: "m", focusId: c.focus && slug(c.focus), settings: SETTINGS });
   const entries = new Map(before.map((e) => [e.id, e]));
   const links = new Map(linksBefore.map((l) => [l.id, l]));
   for (const op of ops) {
@@ -127,6 +133,7 @@ export function outcome(c: Case, events: StreamEvent[]): Outcome {
     blocks: actions.flatMap((a) => (a.do === "show" ? [a.block] : [])),
     reply: events.map((e) => (e.e === "text" ? e.d : "")).join("").trim(),
     entries: live,
+    settings: Object.assign({}, ...ops.flatMap((op) => (op.t === "settings" ? [op.set] : []))),
     get: (title) => entries.get(slug(title)),
     projectOf: (e) => {
       const l = e && [...links.values()].find((x) => x.from === e.id && x.relation === "part_of" && !x.deleted_at);

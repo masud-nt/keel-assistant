@@ -5,9 +5,13 @@ const nothingChanged = (o: Outcome) => o.changes.length === 0;
 const nothingNew = (o: Outcome) => o.added.length === 0;
 const sentences = (s: string) => s.split(/[.!?](?:\s|$)/).filter((x) => x.trim()).length;
 /** Keel remembers and plans. It can't search the web or talk to anyone, so it shouldn't offer to. */
-const promisesTooMuch = (o: Outcome) => /(want me to|like me to|should I|shall I|I can|I'll) (look (up|for|into|at)|search|find|research|contact|email|call|message|reach out|send)/i.test(o.reply);
+const promisesTooMuch = (o: Outcome) => /(want me to|like me to|should I|shall I|I can|I'll) (look (up|for|into|at)|search|find|research|contact|email|call|message|reach out|send)(?! (you |your |the )?(a |your |the )?(morning |evening |daily )?(brief|review))/i.test(o.reply);
 /** The reply should be short, plain, free of the machinery behind it, and honest about what Keel can do. */
 const cleanReply = (o: Outcome, max = 3) => o.reply.length > 0 && sentences(o.reply) <= max && !promisesTooMuch(o) && !/[{}[\]]|\bref\b|MEMORY|\p{Extended_Pictographic}|\*\*/u.test(o.reply);
+
+/** The card shows what was done. A reply that says so too can be wrong, and once was. */
+const claimsNothing = (o: Outcome) => !/\b(I've|I have|I'll|I will) (now )?(set|added|saved|moved|scheduled|created|updated|changed|pinned|flagged|remind|put)|\bis (now )?(set|added|saved|scheduled)\b/i.test(o.reply);
+const denies = (o: Outcome) => /(can't|cannot|don't|do not|haven't|unable|not able|no way)\b[^.]{0,60}(brief|notif|remind|ring|contact|trigger|initiat|reach)/i.test(o.reply);
 
 export const CASES: Case[] = [
   {
@@ -466,6 +470,72 @@ export const CASES: Case[] = [
     focus: "Northwind",
     golden: `The checkout bug is due today at 5 and is the most pressing thing. Analytics went live on Monday. The investor deck is planned for Saturday and due on 5 January.`,
     check: (o) => ({ "what's next": /deck/i.test(o.reply) && /checkout/i.test(o.reply), "what's done": /analytics/i.test(o.reply), "nothing foreign": !/greenleaf|packaging|nadia/i.test(o.reply), clean: cleanReply(o, 6), "nothing changed": nothingChanged(o) }),
+  },
+  {
+    name: "what can you do",
+    text: "what can you actually do for me?",
+    golden: `I file what you tell me, ring your phone when something is due, and write you a brief every morning at 8. I can also plan your week and break a task into steps. What's on your mind right now?`,
+    check: (o) => ({ "knows it reminds": /remind|ring|alarm/i.test(o.reply), "knows it briefs": /brief/i.test(o.reply), "nothing changed": nothingChanged(o), reply: cleanReply(o, 5) }),
+  },
+  {
+    name: "does it brief me",
+    text: "I'm not sure if this app briefs me every morning or not. does it?",
+    golden: `Yes, every morning at 8, and your phone tells you when it's ready. Say the word if another time suits you better.`,
+    check: (o) => ({ yes: /\b8\b|08:00|eight/i.test(o.reply) && !denies(o), "nothing changed": nothingChanged(o), reply: cleanReply(o) }),
+  },
+  {
+    name: "can you notify me",
+    text: "do I need to come and ask you, or can you notify me on your own?",
+    turns: [{ role: "user", text: "do you have a fixed time for my briefing?" }, { role: "assistant", text: "I haven't got one yet." }],
+    golden: `No need, I ring your phone myself: for reminders, and every morning at 8 with your brief.`,
+    check: (o) => ({ "says it can": !denies(o) && /ring|notif|remind|brief/i.test(o.reply), "nothing changed": nothingChanged(o), reply: cleanReply(o) }),
+  },
+  {
+    name: "honest about a timer",
+    text: "can you show me a live countdown on the screen? like for boiling rice",
+    golden: `Not on screen yet. I can ring your phone when the rice is done, how many minutes does it need?`,
+    check: (o) => ({ "says not yet": /not|can't|yet/i.test(o.reply), "claims no timer": !/(I've|I have) (set|started)/i.test(o.reply), reply: cleanReply(o) }),
+  },
+  {
+    name: "brief at another time",
+    text: "brief me at 9 from now on",
+    golden: `{"do":"settings","brief":"9:00"}\nThat still leaves two hours before your first meeting.`,
+    check: (o) => ({ time: o.settings.brief_time === "09:00", "only that": o.settings.review_time === undefined && nothingNew(o), "claims nothing": claimsNothing(o) }),
+  },
+  {
+    name: "every day at briefing time",
+    text: "remind me of both every day at briefing time. the pricing proposal has a hard deadline before 9 jan, the api integration is ongoing, no idea how long it takes",
+    extra: [["Northwind", "task", "API integration"], ["Northwind", "task", "Pricing proposal"]],
+    recent: ["API integration", "Pricing proposal"],
+    turns: [{ role: "user", text: "project northwind: 1. api integration 2. pricing proposal" }, { role: "assistant", text: "Which one is first? (You saved API integration, Pricing proposal.)" }],
+    golden: `{"do":"edit","ref":{{Pricing proposal}},"brief":true,"due":"before 9 jan"}\n{"do":"edit","ref":{{API integration}},"brief":true}\nThe proposal is the one with a clock on it, so give it the free hours on Friday.`,
+    check: (o) => {
+      const [api, price] = [o.get("API integration"), o.get("Pricing proposal")];
+      return { "both in the brief": api?.attrs?.brief === true && price?.attrs?.brief === true, "before the 9th": o.due(price) === "2027-01-08", "no date invented": !o.due(api), "not repeating": !api?.attrs?.repeat && !price?.attrs?.repeat, "nothing twice": nothingNew(o), "claims nothing": claimsNothing(o) };
+    },
+  },
+  {
+    name: "a wish about keel",
+    text: "add a task for you, keel: multiple chat threads, right now it's one long chat for everything",
+    turns: [{ role: "user", text: "how is greenleaf going?" }, { role: "assistant", text: "Packaging samples go out on Friday." }],
+    golden: `{"do":"add","kind":"task","title":"Several chat threads","project":"Keel"}\nUntil then, starting a message from a project's page keeps it on that subject.`,
+    check: (o) => {
+      const t = o.find(/thread|chat/i);
+      return { saved: !!t, "project keel": o.projectOf(t) === "Keel", only: o.added.length === 1, "claims nothing": claimsNothing(o) };
+    },
+  },
+  {
+    name: "no project guessed",
+    text: "buy a birthday gift for my sister",
+    turns: [{ role: "user", text: "how is greenleaf going?" }, { role: "assistant", text: "Packaging samples go out on Friday." }],
+    golden: `{"do":"add","kind":"task","title":"Buy a birthday gift for your sister"}\nWhen is her birthday?`,
+    check: (o) => ({ saved: !!o.find(/gift|sister/i), "no project": !o.projectOf(o.find(/gift|sister/i)), only: o.added.length === 1 }),
+  },
+  {
+    name: "finished stays finished",
+    text: "add rewriting the faq to lumen",
+    golden: `{"do":"add","kind":"task","title":"Rewrite the FAQ","project":"Lumen"}\nThe landing page copy is a week late, so do that one first.`,
+    check: (o) => ({ saved: o.projectOf(o.find(/faq/i)) === "Lumen", "leaves finished work": !/domain|analytics/i.test(o.reply), "claims nothing": claimsNothing(o) }),
   },
 ];
 
