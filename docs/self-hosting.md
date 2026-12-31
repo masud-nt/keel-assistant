@@ -5,7 +5,7 @@ From nothing to the app on your phone, on free plans. Set aside an hour or two; 
 | You need | For | Plan |
 |---|---|---|
 | [Cloudflare](https://dash.cloudflare.com/sign-up) account | The server, the AI models, accounts (D1) and photos (R2) | Free |
-| [SurrealDB Cloud](https://surrealdb.com/cloud) account | The notes | Free |
+| [SurrealDB](https://studio.surrealdb.com) account | The notes | Earth, Free |
 | Node 22+, [pnpm](https://pnpm.io/installation) 10, Git | Running the commands | |
 | Android Studio with SDK 36, NDK 27 and JDK 17 | Building the app | |
 
@@ -21,13 +21,13 @@ pnpm install
 ```
 
 ## 2. The database for notes
-1. In SurrealDB Cloud, create a free instance (version 4) and open it in the query editor.
+1. In [SurrealDB Studio](https://studio.surrealdb.com), go to **Instances → Deploy new instance**. Keep **SurrealDB Earth** as the region, and pick where your data may be kept: that can't be changed later. Then open the instance's query editor.
 2. Create a namespace and a database, both called `main`, and select them.
 3. Make a login for the server, with a long password of your own:
    ```sql
    DEFINE USER keel ON DATABASE PASSWORD "<a long password>" ROLES EDITOR;
    ```
-4. Copy the instance's address, the one that starts with `https://`. You need it, the name `keel` and the password in step 5.
+4. Note the instance's address: `https://<instance-id>.surrealdb.earth`. Studio may show it as `wss://<instance-id>.surrealdb.earth/rpc`; use the `https://` form without `/rpc`. You need it, the name `keel` and the password in step 5.
 
 ## 3. Cloudflare
 1. Sign in. If you have several Cloudflare accounts, tick only the one Keel should live in.
@@ -133,9 +133,21 @@ Everybody else gets a code from the owner, in **Settings → People**. For the o
 ### A second server to try things on
 Create another D1 database, fill in the two `STAGING_…` values in `.env`, and add `--env staging` to the migration, secret and deploy commands. It needs its own `BETTER_AUTH_SECRET` and `AUTH_TOKEN`. As it comes, it has no photo storage.
 
+## Using another database
+SurrealDB is a choice, not a requirement. The notes can live in Cloudflare D1, Postgres or any other database a Worker can reach. The app doesn't change, because it only talks to the server.
+
+- **What to replace:** the `Store` type in `worker/src/db/store.ts`. It has six functions: `sync`, `unembedded`, `setEmbeddings`, `nearest`, `resetEmbeddings` and `erase`. Plug yours in, along with its own `migrate`, in `worker/src/index.ts`.
+- **What to aim for:** `worker/test/db/store.test.ts` describes how a store has to behave, and `worker/test/helpers/memory-store.ts` is a small one to start from.
+- **Search by meaning** needs vectors: Vectorize next to D1, or pgvector in Postgres. If `nearest` returns nothing, the rest still works, and the assistant relies on the phone's own search.
+- **D1** is already there for accounts, so with it you need no second provider. **Postgres** is reached through Hyperdrive or a driver that works over HTTP.
+
+Keel itself is only built and tested with SurrealDB. If you get another one working, a pull request is welcome.
+
 ## What the free plans allow
 - **AI:** Cloudflare gives everybody 10,000 neurons a day, and a message takes about 18, so your whole server has room for some 550 messages.
-- **Notes:** the free database sleeps when nobody uses it. The first sync after that takes 4 to 7 seconds. The app doesn't wait for it.
+- **Notes:** SurrealDB's free plan has 100 active hours a month. At the limit it pauses until the next month and keeps your data. It also sleeps when nobody uses it, so the first sync after that takes 4 to 7 seconds. The app doesn't wait for it.
+
+The [readme](../README.md#the-free-stack-and-its-limits) has the limits of every part.
 
 ## When something doesn't work
 | What you see | Usual cause |
