@@ -1,4 +1,4 @@
-import type { Entry } from "@pa/shared";
+import { fieldsOf, type Entry } from "@pa/shared";
 
 /** 40 times cheaper than the model version 1 used, and it reads far longer texts. */
 export const EMBED_MODEL = "@cf/google/embeddinggemma-2";
@@ -18,5 +18,6 @@ export async function embedTexts(ai: Ai, texts: string[]): Promise<number[][]> {
 /** What an entry means, as text: its words, without bookkeeping such as file details and repeat rules. */
 export function entryText(e: Pick<Entry, "kind" | "title" | "body" | "attrs">): string {
   const people = Array.isArray(e.attrs?.people) ? `with ${(e.attrs.people as string[]).join(", ")}` : "";
-  return [`${e.kind}: ${e.title}`, people, e.body].filter(Boolean).join("\n").slice(0, MAX_CHARS);
+  const facts = fieldsOf(e).map((f) => `${f.label}: ${f.value}`).join(", ");
+  return [`${e.kind}: ${e.title}`, people, facts, e.body].filter(Boolean).join("\n").slice(0, MAX_CHARS);
 }

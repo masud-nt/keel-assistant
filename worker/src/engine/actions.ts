@@ -9,16 +9,19 @@ const VERBS: Record<string, Action["do"]> = {
   done: "done", complete: "done", completed: "done", finish: "done", finished: "done",
   drop: "drop", cancel: "drop", skip: "drop",
   delete: "delete", remove: "delete", forget: "delete",
-  photo: "photo", image: "photo", settings: "settings", setting: "settings", configure: "settings", suggest: "suggest", step: "step", top: "top", show: "show",
+  photo: "photo", image: "photo", tool: "tool", app: "tool", build: "tool", tick: "tick", log: "tick", count: "tick", mark: "tick", settings: "settings", setting: "settings", configure: "settings", suggest: "suggest", step: "step", top: "top", show: "show",
 };
 const FIELD_NAMES: Record<string, string> = {
   scheduled_for: "day", date: "day", planned: "day",
-  due_at: "due", deadline: "due", start: "due",
+  due_at: "due", start: "due",
   remind_at: "remind", reminder: "remind",
   notes: "note", body: "note", details: "note", description: "note",
   person: "people", who: "people", name: "title",
   id: "ref", refs: "ref", reason: "why",
 };
+/** Everything with a meaning of its own. What a model adds to these is a fact about the item. */
+const TAKEN = new Set("do action op ref kind title project day due remind priority note repeat people status brief fields role deadline ongoing timer counter check log goal value slot type show time url source reason why n text caption tags".split(" "));
+const FACTS = 12;
 const PRIORITIES = new Set(["urgent", "high", "normal", "low"]);
 /** Fields that null clears in an edit. */
 const CLEARABLE = new Set(["project", "day", "due", "remind", "repeat"]);
@@ -31,6 +34,11 @@ export function readAction(raw: unknown, refs: readonly string[]): Action[] {
   for (const [k, v] of Object.entries(raw)) {
     const name = FIELD_NAMES[k] ?? k;
     if (r[name] === undefined) r[name] = v;
+  }
+  // "deadline" is how firm it is, or the day itself.
+  if (typeof r.deadline === "string" && !/^(?:fixed|hard|firm|flexible|soft|loose)$/i.test(r.deadline.trim())) {
+    r.due ??= r.deadline;
+    delete r.deadline;
   }
   const word = String(r.do ?? r.action ?? r.op ?? "").toLowerCase();
   // "set" without an item is about Keel itself.
@@ -50,6 +58,12 @@ export function readAction(raw: unknown, refs: readonly string[]): Action[] {
     case "drop":
     case "delete":
       return ids.map((id) => ({ do: verb, id }));
+    case "tool": {
+      const ask = str(r.ask) ?? str(r.note);
+      return ask && (ids[0] || str(r.title)) ? [{ do: "tool", ask, ...opt("id", ids[0]), ...opt("title", str(r.title)), ...opt("project", str(r.project)) }] : [];
+    }
+    case "tick":
+      return ids.map((id) => ({ do: "tick", id, ...opt("value", scalar(r.value)), ...opt("slot", str(r.slot)) }));
     case "photo": {
       const title = str(r.title) ?? str(r.caption);
       const n = Number(r.n ?? 1);
@@ -95,6 +109,20 @@ function fields(r: Raw, clearable: boolean): Raw {
     if (!no) out.brief = true;
     else if (clearable) out.brief = false;
   }
+  if (str(r.role)) out.role = str(r.role);
+  if (r.deadline) out.deadline = /^(?:fixed|hard|firm)$/i.test(String(r.deadline).trim()) ? "fixed" : "flexible";
+  if (r.ongoing === true || r.ongoing === "true") out.ongoing = true;
+  else if (clearable && r.ongoing === false) out.ongoing = false;
+  if (scalar(r.timer) !== undefined) out.timer = String(r.timer);
+  if (r.counter !== undefined && r.counter !== false && r.counter !== null) out.counter = str(r.counter) ?? "now";
+  const check = (Array.isArray(r.check) ? r.check : [r.check === true ? "daily" : r.check]).map(str).filter((x): x is string => !!x);
+  if (check.length) out.check = check;
+  if (r.log !== undefined && r.log !== false && r.log !== null) out.log = str(r.log) ?? "";
+  if (scalar(r.goal) !== undefined) out.goal = String(r.goal);
+  if (scalar(r.value) !== undefined) out.value = scalar(r.value);
+  const given = { ...(r.fields && typeof r.fields === "object" && !Array.isArray(r.fields) ? (r.fields as Raw) : {}), ...Object.fromEntries(Object.entries(r).filter(([k]) => !TAKEN.has(k))) };
+  const facts = Object.entries(given).filter(([k, v]) => k.length <= 40 && (scalar(v) !== undefined || (clearable && v === null))).slice(0, FACTS);
+  if (facts.length) out.fields = Object.fromEntries(facts.map(([k, v]) => [k, v === null ? null : scalar(v)!]));
   if (r.status === "waiting" || (clearable && r.status === "open")) out.status = r.status;
   return out;
 }
@@ -153,6 +181,7 @@ function idsOf(ref: unknown, refs: readonly string[]): string[] {
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+const scalar = (v: unknown): string | number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : str(v));
 /** Table cells and figures may be numbers. */
 const cell = (v: unknown): string => (typeof v === "number" ? String(v) : (str(v) ?? ""));
 

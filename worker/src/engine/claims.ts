@@ -1,6 +1,9 @@
 const DID = "(?:added|saved|set|moved|scheduled|rescheduled|created|updated|changed|pinned|flagged|marked|noted|recorded|filed|logged|put|included|linked)";
 /** "I've set both reminders", "The proposal is flagged for Friday", "Done." */
-const CLAIM = new RegExp(`^(?:done|all set|saved|got it|noted)[.!]?$|^(?:(?:done|okay|ok|sure|got it)[,.!:]? )?(?:I've|I have|I) (?:now |also |just )?${DID}\\b|^I(?:'ll| will) (?:now |also )?(?:remind|bring|keep|include|mention|notify|flag|ring|ping)\\b|^(?:(?:the|your|both|that|it|this|they) ?(?:[\\w'-]+ ){0,5}?)(?:is|are|has been|have been) (?:now |both )?${DID}\\b(?! (?:by|up)\\b)`, "i");
+const OWN = new RegExp(`^(?:done|all set|saved|got it|noted)[.!]?$|^(?:(?:done|okay|ok|sure|got it)[,.!:]? )?(?:I've|I have|I) (?:now |also |just )?${DID}\\b|^I(?:'ll| will) (?:now |also )?(?:remind|bring|keep|include|mention|notify|flag|ring|ping)\\b`, "i");
+/** "The proposal is flagged for Friday." The same with a reason, a clash or a consequence is worth hearing. */
+const STATE = new RegExp(`^(?:the|your|both|that|it|this|they) ?(?:[\\w'-]+ ){0,5}?(?:is|are|has been|have been) (?:now |both )?${DID}\\b(?! (?:by|up|to)\\b)`, "i");
+const SAYS_MORE = /[,;:]|\b(?:so|but|which|because|while|same time|clash\w*|before|after|until|though|unless|leave|only)\b/i;
 /** "Should I schedule this anyway?", when it is already in. */
 const ASKS = /^(?:should|shall) I (?:still )?(?:schedule|add|save|book|set|put|file|keep) (?:it|this|that|them|both)(?: (?:anyway|then|still|in|for you|regardless)){0,2}\?$/i;
 const END = /[.!?](?=\s)|\n/;
@@ -13,7 +16,7 @@ export function withoutClaims(): { push(text: string): string; end(): string } {
   let held = "";
   const pass = (sentence: string) => {
     const s = sentence.trim().replace(/\u2019/g, "'");
-    return CLAIM.test(s) || ASKS.test(s) ? "" : sentence;
+    return OWN.test(s) || ASKS.test(s) || (STATE.test(s) && !SAYS_MORE.test(s)) ? "" : sentence;
   };
   return {
     push(text) {

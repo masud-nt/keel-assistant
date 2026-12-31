@@ -21,6 +21,10 @@ describe("withoutClaims", () => {
     expect(said("Should I add it then?")).toBe("");
     for (const s of ["Should I add a reminder an hour before?", "Should I move it to Friday?"]) expect(said(s)).toBe(s);
   });
+  it("keeps a clash or a consequence, also when it starts the same way", () => {
+    for (const s of ["The board meeting is scheduled at the same time as your dentist, so one has to move.", "Your flight is scheduled for 6, so leave home by 4.", "It is set to rain tomorrow, take the umbrella."]) expect(said(s)).toBe(s);
+    expect(said("The proposal is flagged for January 2nd. Both are now set.")).toBe("");
+  });
   it("keeps everything else word for word", () => {
     for (const s of ["That leaves today with just the lease.", "I'd start with the proposal, it has a date. Then call Karim at 3.30 pm.", "Is it due on Friday?", "I've no date for it. When is it due?", "Rafi has set the date already.", "Yes.\n\n- one\n- two"]) for (const size of [1, 7, 500]) expect(said(s, size)).toBe(s);
   });

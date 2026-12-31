@@ -10,7 +10,7 @@ export type CallModel = (model: string, prompt: Prompt, opts: { maxTokens: numbe
 
 /** What each job may do. Anything else a model writes is ignored. */
 const ALLOWED: Record<Mode, ReadonlySet<Action["do"]>> = {
-  chat: new Set(["add", "edit", "done", "drop", "delete", "photo", "settings", "show"]),
+  chat: new Set(["add", "edit", "done", "drop", "delete", "tick", "tool", "photo", "settings", "show"]),
   brief: new Set(["top"]),
   plan: new Set(["suggest"]),
   steps: new Set(["step"]),
@@ -31,7 +31,7 @@ export type AnswerDeps = {
   extra?: ContextItem[];
 };
 
-const CHANGES: ReadonlySet<Action["do"]> = new Set(["add", "edit", "done", "drop", "delete", "settings"]);
+const CHANGES: ReadonlySet<Action["do"]> = new Set(["add", "edit", "done", "drop", "delete", "tick", "tool", "settings"]);
 
 /** Answers one request as a stream of actions and text. It reads and writes no data: the phone applies the actions. */
 export async function* answer(req: ChatRequest, deps: AnswerDeps): AsyncGenerator<StreamEvent> {
@@ -125,6 +125,6 @@ function readStep(raw: unknown): Action[] {
   return text ? [{ do: "step", title: text.trim() }] : [];
 }
 
-function errorCode(e: unknown): "quota" | "unavailable" {
+export function errorCode(e: unknown): "quota" | "unavailable" {
   return /\b4006\b|daily free allocation|neurons/i.test(e instanceof Error ? e.message : String(e)) ? "quota" : "unavailable";
 }

@@ -34,3 +34,29 @@ it("knows when it comes by itself, and what it can do", () => {
 it("uses examples nobody could mistake for their own work", () => {
   expect(chat().system).not.toMatch(/server/i);
 });
+
+it("brings in the parts a message needs, and leaves out the others", () => {
+  const system = (text: string) => buildPrompt({ mode: "chat", text, context: { ...buildContext({ mode: "chat", text, entries, links: [], turns: [], zone: zoneFor("Asia/Dhaka"), now: new Date(now), settings: { tz: "Asia/Dhaka" } }) } }, []).system;
+  const [track, tool] = [/KEEPING TRACK/, /\nTOOLS/];
+  for (const t of ["I'm boiling eggs, 6 minutes", "count my days without coffee", "spent 200 on lunch", "drink 8 glasses a day", "I take Napa after dinner every day", "track my weight"]) expect(system(t), t).toMatch(track);
+  for (const t of ["make me a bill splitter", "a quiz about capitals", "something where I can play with the numbers", "score board for tonight"]) expect(system(t), t).toMatch(tool);
+  const plain = system("karim sends the contract by friday");
+  expect(plain).not.toMatch(track);
+  expect(plain).not.toMatch(tool);
+});
+
+it("asks nothing of the first release that it can't do", () => {
+  const ask = (rhythm: boolean, text = "karim's phone is 0171, and boil eggs 6 minutes, can you do that?") => buildPrompt({ mode: "chat", text, context: buildContext({ mode: "chat", text, entries, links: [], turns: [], zone: zoneFor("Asia/Dhaka"), now: new Date(now), ...(rhythm ? { settings: { tz: "Asia/Dhaka" } } : {}) }) }, []).system;
+  const old = ask(false);
+  for (const word of [/"do":"tick"/, /"do":"settings"/, /^fields:/m, /^role:/m, /^brief:/m, /KEEPING TRACK/, /"brief":true/, /live timer, count/]) {
+    expect(old).not.toMatch(word);
+    expect(ask(true)).toMatch(word);
+  }
+  expect(old + ask(true)).not.toMatch(/§/);
+  expect(old).toMatch(/They say: could I see Rafi/);
+});
+it("knows what is meant by the words people use when they talk", () => {
+  const system = (text: string) => buildPrompt({ mode: "chat", text, context: buildContext({ mode: "chat", text, entries, links: [], turns: [], zone: zoneFor("Asia/Dhaka"), now: new Date(now), settings: { tz: "Asia/Dhaka" } }) }, []).system;
+  for (const t of ["steeping tea, four minutes", "boil the eggs for ten minutes", "laundry is in, 2 hours", "start a 5-minute break", "I want a reading tracker", "I gave up smoking on monday"]) expect(system(t), t).toMatch(/KEEPING TRACK/);
+  for (const t of ["make a stopwatch", "make a pomodoro clock"]) expect(system(t), t).toMatch(/\nTOOLS/);
+});

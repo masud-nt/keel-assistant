@@ -68,3 +68,23 @@ describe("the brief and Keel's settings", () => {
   });
   it("without a time there is nothing to set", () => expect(read({ do: "settings" })).toEqual([]));
 });
+
+describe("what isn't built in", () => {
+  it("own facts are read wherever the model puts them", () => {
+    expect(read({ do: "add", kind: "person", title: "Karim", fields: { phone: "017" } })).toEqual([{ do: "add", kind: "person", title: "Karim", fields: { phone: "017" } }]);
+    expect(read({ do: "add", kind: "person", title: "Karim", phone: "017", email: "k@x.co", role: "CEO" })).toEqual([{ do: "add", kind: "person", title: "Karim", role: "CEO", fields: { phone: "017", email: "k@x.co" } }]);
+    expect(read({ do: "edit", ref: 1, fields: { phone: null, nested: { a: 1 }, on: true } })).toEqual([{ do: "edit", id: "id1", fields: { phone: null } }]);
+  });
+  it("things that go on", () => {
+    expect(read({ do: "add", kind: "timer", title: "Eggs", timer: "6 minutes" })).toEqual([{ do: "add", kind: "timer", title: "Eggs", timer: "6 minutes" }]);
+    expect(read({ do: "add", kind: "habit", title: "Napa", check: "after dinner" })).toEqual([{ do: "add", kind: "habit", title: "Napa", check: ["after dinner"] }]);
+    expect(read({ do: "add", kind: "habit", title: "Coffee", counter: true })).toEqual([{ do: "add", kind: "habit", title: "Coffee", counter: "now" }]);
+    expect(read({ do: "add", kind: "expense", title: "Lunch", log: true, value: 120 })).toEqual([{ do: "add", kind: "expense", title: "Lunch", log: "", value: 120 }]);
+    expect(read({ do: "tick", ref: 2, value: 80 })).toEqual([{ do: "tick", id: "id2", value: 80 }]);
+    expect(read({ do: "tick", ref: 2, slot: "dinner", value: "skipped" })).toEqual([{ do: "tick", id: "id2", value: "skipped", slot: "dinner" }]);
+  });
+  it("deadlines and endless work", () => {
+    expect(read({ do: "edit", ref: 1, deadline: "fixed", ongoing: true })).toEqual([{ do: "edit", id: "id1", deadline: "fixed", ongoing: true }]);
+    expect(read({ do: "edit", ref: 1, deadline: "friday" })).toEqual([{ do: "edit", id: "id1", due: "friday" }]);
+  });
+});
