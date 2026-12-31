@@ -139,7 +139,12 @@ function describeChange(c: Change, today: string, zone: Zone, entry?: Entry): Ch
       const when = entry?.due_at ? whenLabel(entry.due_at, today, zone) : day && dayName(day, today);
       const bell = entry?.remind_at && zone.toLocal(entry.remind_at);
       const reminder = bell && `reminder ${bell.date === day ? clock(bell.time) : low(whenLabel(entry!.remind_at!, today, zone))}`;
-      return { mark: "add", title, detail: [what, when, reminder].filter(Boolean).join(" · ") };
+      const brief = entry?.attrs?.brief === true && "in every morning brief";
+      return { mark: "add", title, detail: [what, when, reminder, brief].filter(Boolean).join(" · ") };
+    }
+    case "setting": {
+      const time = c.settings?.after.brief_time ?? c.settings?.after.review_time;
+      return { mark: "edit", title, detail: time ? `Now at ${clock(time)}` : "Turned off" };
     }
     case "completed":
       return { mark: "done", title, detail: set.scheduled_for ? `Done, back on ${low(dayName(set.scheduled_for, today))}` : "Done" };
@@ -161,6 +166,7 @@ function describeChange(c: Change, today: string, zone: Zone, entry?: Entry): Ch
       if (set.status) parts.push(set.status === "waiting" ? "waiting" : "open again");
       if (set.body !== undefined) parts.push("note added");
       if (set.attrs?.repeat !== undefined) parts.push(repeatLabel(set.attrs.repeat)?.toLowerCase() ?? "no longer repeats");
+      if (set.attrs?.brief !== undefined) parts.push(set.attrs.brief ? "in every morning brief" : "no longer in the brief");
       if (set.attrs?.people !== undefined) parts.push("people added");
       if (c.links?.some((l) => l.was === "added")) parts.push(`now in ${c.project ?? "a project"}`);
       const detail = parts.join(", ") || (c.unread ? "" : "updated");

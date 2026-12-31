@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { router } from "expo-router";
 import * as Speech from "expo-speech";
 import { useStore } from "zustand";
-import { timeOf, type Entry } from "@pa/shared";
+import { inEveryBrief, timeOf, type Entry } from "@pa/shared";
 import { useActions } from "../core/actions";
 import { useCore, useData, useDay, useIndex, useNow, useZone } from "../core/context";
 import { clock, nextReason } from "../data/format";
@@ -80,7 +80,9 @@ export function BriefCard({ onClose }: { onClose(): void }) {
     return () => void Speech.stop();
   }, [brief, day]);
   const current = written === day;
-  const items = current ? top.flatMap((id) => entries.get(id) ?? []).filter((e) => !e.deleted_at) : [];
+  const chosen = current ? top.flatMap((id) => entries.get(id) ?? []).filter((e) => !e.deleted_at) : [];
+  // Whatever the assistant wrote, these are always here. That was promised.
+  const items = current ? [...chosen, ...[...entries.values()].filter((e) => !e.deleted_at && inEveryBrief(e) && !top.includes(e.id))] : [];
   return (
     <Card>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 9, marginTop: -8, marginRight: -10 }}>

@@ -237,7 +237,7 @@ export function createData(deps: Deps) {
 export type Data = ReturnType<typeof createData>;
 
 /** What the shared rules work on. */
-export const worldOf = (s: Pick<State, "entries" | "links">) => ({ entries: s.entries.values(), links: s.links.values() });
+export const worldOf = (s: Pick<State, "entries" | "links" | "settings">) => ({ entries: s.entries.values(), links: s.links.values(), settings: s.settings });
 
 const same = (a: Settings, b: Settings) => a.tz === b.tz && a.brief_time === b.brief_time && a.review_time === b.review_time;
 

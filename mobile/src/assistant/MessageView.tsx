@@ -167,7 +167,7 @@ function ChangeRow({ change, undone }: { change: Change; undone: boolean }) {
         <T v="item" lines={2} c={undone ? "ink3" : "ink"} style={undone ? { textDecorationLine: "line-through" } : undefined}>
           {line.title}
         </T>
-        <T v="small" c={undone ? "ink3" : "ink2"} num lines={2} style={{ marginTop: 1 }}>
+        <T v="small" c={undone ? "ink3" : change.unread ? "urgent" : "ink2"} num lines={change.unread ? 3 : 2} style={{ marginTop: 1 }}>
           {line.detail}
         </T>
       </View>

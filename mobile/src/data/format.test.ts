@@ -84,3 +84,16 @@ describe("changeLine", () => {
 it("names what repeats", () => {
   expect(["daily", "weekdays", "weekly:mon,thu", "monthly:2", "yearly", "yearly:03-10", "nonsense"].map(repeatLabel)).toEqual(["Every day", "Weekdays", "Every Mon, Thu", "Monthly on the 2nd", "Every year", "Every year", undefined]);
 });
+
+describe("the brief and settings in a receipt", () => {
+  const line = (c: Partial<Change>, e?: object) => changeLine({ op: "updated", title: "Deck", ...c } as Change, TODAY, zone, e as never);
+  it("says that an item is in every brief", () => {
+    expect(line({ after: { attrs: { brief: true } } }).detail).toBe("In every morning brief");
+    expect(line({ after: { attrs: { brief: null } } }).detail).toBe("No longer in the brief");
+    expect(line({ op: "created", kind: "task" }, { id: "x", kind: "task", title: "Deck", attrs: { brief: true } }).detail).toBe("Task · in every morning brief");
+  });
+  it("says what a setting is now", () => {
+    expect(line({ op: "setting", title: "Morning brief", settings: { before: { brief_time: "08:00" }, after: { brief_time: "09:00" } } })).toEqual({ mark: "edit", title: "Morning brief", detail: "Now at 9 am" });
+    expect(line({ op: "setting", title: "Evening review", settings: { before: {}, after: { review_time: "" } } }).detail).toBe("Turned off");
+  });
+});

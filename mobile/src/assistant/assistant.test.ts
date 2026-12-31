@@ -154,3 +154,25 @@ describe("other jobs", () => {
     await expect(setup(new ApiError(0)).assistant.ask({ mode: "plan" })).rejects.toMatchObject({ problem: "offline" });
   });
 });
+
+describe("Keel's own times", () => {
+  it("go along with every message, change by chat, and come back with undo", async () => {
+    const t = setup([{ e: "action", action: { do: "settings", brief: "9" } }, { e: "text", d: "Enjoy the extra hour." }, done]);
+    await t.assistant.send({ text: "brief me at 9" });
+    expect(t.requests[0].context.rhythm).toEqual({ brief: "08:00", review: "21:00" });
+    expect(t.data.get().settings.brief_time).toBe("09:00");
+    t.assistant.undo(t.messages()[1].id);
+    expect(t.data.get().settings.brief_time).toBe("08:00");
+  });
+});
+it("looks back on what it couldn't set, instead of believing its own words", async () => {
+  const t = setup([{ e: "action", action: { do: "edit", id: "deck", remind: "when she lands" } }, { e: "text", d: "Reminder set." }, done]);
+  await t.assistant.send({ text: "remind me when she lands" });
+  await t.assistant.send({ text: "did you set it?" });
+  expect(t.requests[1].context.turns[1].text).toMatch(/NOT set for Deck.*when she lands/);
+});
+it("never leaves an empty answer, also when nothing needed changing", async () => {
+  const t = setup([{ e: "action", action: { do: "settings", brief: "8:00" } }, done]);
+  await t.assistant.send({ text: "brief me at 8" });
+  expect(t.messages()[1].content).toMatch(/already/);
+});

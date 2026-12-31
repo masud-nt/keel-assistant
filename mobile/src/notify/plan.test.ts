@@ -86,3 +86,10 @@ describe("planNotifications", () => {
     expect(plan([e])[0].id).toBe(a);
   });
 });
+it("the morning notification names what is in every brief", () => {
+  const body = (entries: Entry[]) => plan(entries, { settings: { tz: "Asia/Dhaka", brief_time: "08:00", review_time: "" } })[0].body;
+  const pinned = make({ title: "Pricing proposal", attrs: { brief: true } });
+  expect(body([pinned])).toBe("Nothing planned yet. Still open: Pricing proposal.");
+  expect(body([pinned, make({ title: "Connectors", attrs: { brief: true } }), make({ title: "Call", scheduled_for: "2026-12-31" })])).toBe("1 thing. Start with Call. Still open: Pricing proposal and Connectors.");
+  expect(body([make({ title: "Today's", scheduled_for: "2026-12-31", attrs: { brief: true } })])).toBe("1 thing. Start with Today's.");
+});

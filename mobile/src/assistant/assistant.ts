@@ -39,13 +39,15 @@ type Deps = {
   upload(photo: LocalPhoto): Promise<StoredPhoto>;
 };
 
+/** For an answer that asked for changes and turned out to need none. */
+const ALREADY = "Nothing to change, it was already like that.";
 const HISTORY = 6;
 /** How many of the last answers "it" and "that" can point back to. */
 const RECENT_ANSWERS = 2;
 
 const byTime = (a: LocalMessage, b: LocalMessage) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0);
 
-const VERBS: Partial<Record<Change["op"], string>> = { created: "saved", completed: "finished", dropped: "dropped", deleted: "deleted", rescheduled: "moved", reminder_set: "set a reminder for" };
+const VERBS: Partial<Record<Change["op"], string>> = { created: "saved", completed: "finished", dropped: "dropped", deleted: "deleted", rescheduled: "moved", reminder_set: "set a reminder for", setting: "changed the time of" };
 
 /** What an answer did, in the words the assistant would use to look back on it. */
 function recap(changes: Change[]): string {
@@ -54,7 +56,10 @@ function recap(changes: Change[]): string {
     const verb = VERBS[c.op] ?? "updated";
     groups.set(verb, [...(groups.get(verb) ?? []), c.title ?? "an item"]);
   }
-  return groups.size ? `(You ${[...groups].map(([verb, titles]) => `${verb} ${titles.join(", ")}`).join("; ")}.)` : "";
+  // Its own words may have promised it. This is what the card said.
+  const missed = changes.flatMap((c) => (c.unread ? [`${c.unread.remind ? "A reminder" : "A date"} was NOT set for ${c.title ?? "an item"}: "${c.unread.remind ?? c.unread.due ?? c.unread.day}" wasn't clear.`] : []));
+  const did = groups.size ? `You ${[...groups].map(([verb, titles]) => `${verb} ${titles.join(", ")}`).join("; ")}.` : "";
+  return did || missed.length ? `(${[did, ...missed].filter(Boolean).join(" ")})` : "";
 }
 
 function problemOf(e: unknown): Problem {
@@ -83,7 +88,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
       .slice(-RECENT_ANSWERS)
       .flatMap((m) => m.receipt?.changes ?? [])
       .flatMap((c) => (c.entry_id && c.kind !== "project" ? [c.entry_id] : []));
-    const context = buildContext({ mode: p.mode, text: p.text, entries: s.entries.values(), links: s.links.values(), turns, zone: zone(), now: p.written ?? data.now(), focusId: p.focusId, recentIds });
+    const context = buildContext({ mode: p.mode, text: p.text, entries: s.entries.values(), links: s.links.values(), turns, zone: zone(), settings: s.settings, now: p.written ?? data.now(), focusId: p.focusId, recentIds });
     let model: string | undefined;
     let failed: Problem | undefined;
     await chat(
@@ -125,6 +130,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
         (resolver ??= createResolver({
           entries: [...data.get().entries.values(), ...images.map((op) => applySet(undefined, op.id, op.set, op.at))],
           links: data.get().links.values(),
+          settings: data.get().settings,
           zone: zone(),
           now: data.now(),
           written,
@@ -156,7 +162,7 @@ export function createAssistant({ data, chat, upload }: Deps) {
         ...images,
         ...ops,
         { t: "message", id: message.id, role: "user", content: message.content, at },
-        { t: "message", id: data.newId(), role: "assistant", content: draft.text.trim(), ...(receipt ? { receipt } : {}), ...(model ? { model } : {}), at: after(at, data.now()) },
+        { t: "message", id: data.newId(), role: "assistant", content: draft.text.trim() || (receipt ? "" : ALREADY), ...(receipt ? { receipt } : {}), ...(model ? { model } : {}), at: after(at, data.now()) },
       ]);
       return undefined;
     } catch (e) {

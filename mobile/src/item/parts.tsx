@@ -42,6 +42,7 @@ export function Facts({ e }: { e: Entry }) {
     { icon: "bell", label: "Reminder", value: when.remind, add: "Reminder", open: () => openReminder(e, (remind_at) => set({ remind_at })) },
     { icon: "alarm", label: "Priority", value: e.priority && e.priority !== "normal" ? PRIORITY[e.priority] : undefined, add: "Priority", open: () => openPriority(e.priority, (priority) => set({ priority })) },
     { icon: "repeat", label: "Repeats", value: repeat, add: "Repeat", open: () => openRepeat(e, (rule) => set({ attrs: { repeat: rule } })) },
+    { icon: "sunrise", label: "Morning brief", value: e.attrs?.brief === true ? "Every day" : undefined, add: "Every brief", open: () => set({ attrs: { brief: e.attrs?.brief === true ? null : true } }) },
     ...(event ? [] : [{ icon: "hourglass" as const, label: "Waiting", value: waiting ? (people[0] ? `On ${people[0]}` : "On someone") : undefined, add: "Waiting", open: () => set({ status: waiting ? "open" : "waiting" }) }]),
   ];
   const known = facts.filter((f) => f.value);

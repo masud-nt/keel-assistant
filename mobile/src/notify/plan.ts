@@ -1,4 +1,4 @@
-import { bucketise, dayOf, isActionable, isClosed, nextTurns, timeOf, addDays, rhythmOf, type Entry, type Settings, type Zone } from "@pa/shared";
+import { bucketise, dayOf, inEveryBrief, isActionable, isClosed, nextTurns, timeOf, addDays, rhythmOf, type Entry, type Settings, type Zone } from "@pa/shared";
 import { clock, whenLabel } from "../data/format";
 import type { Prefs } from "../data/storage";
 
@@ -106,7 +106,9 @@ function rhythm({ entries, settings, prefs, now, zone }: Input): Planned[] {
     const day = addDays(today, i);
     const own = open.filter((e) => dayOf(e, zone) === day);
     const { today: list, overdue } = bucketise(i ? own : open, day, zone);
-    add("brief", day, brief, "Your day", briefLine(list, overdue.length, brief, zone));
+    const pinned = open.filter((e) => inEveryBrief(e) && !list.includes(e) && !overdue.includes(e)).map((e) => e.title);
+    const still = pinned.length ? ` Still open: ${pinned.length > 1 ? `${pinned.slice(0, 2).join(pinned.length > 2 ? ", " : " and ")}${pinned.length > 2 ? ` and ${pinned.length - 2} more` : ""}` : pinned[0]}.` : "";
+    add("brief", day, brief, "Your day", briefLine(list, overdue.length, brief, zone) + still);
     const left = list.filter((e) => e.kind !== "event").length + overdue.length;
     add("review", day, review, "Evening review", i ? "A quick look back, and tomorrow is ready." : left ? `${left} still open. Two minutes to sort ${left === 1 ? "it" : "them"}.` : "All done today. Have a look at tomorrow.");
   }
