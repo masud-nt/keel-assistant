@@ -1,16 +1,17 @@
+// scripts/config.mjs fills in the ${…} from .env and writes wrangler.jsonc, which isn't in git. Change this file, not that one.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "pa-worker",
+  "name": "${WORKER_NAME}",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI" },
-  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "pa-media" }],
-  "d1_databases": [{ "binding": "ACCOUNTS", "database_name": "keel-accounts", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "${MEDIA_BUCKET}" }],
+  "d1_databases": [{ "binding": "ACCOUNTS", "database_name": "keel-accounts", "database_id": "${D1_DATABASE_ID}", "migrations_dir": "migrations" }],
   "durable_objects": { "bindings": [{ "name": "HASHER", "class_name": "Hasher" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hasher"] }],
   "vars": {
-    "PUBLIC_URL": "https://pa-worker.example.workers.dev",
+    "PUBLIC_URL": "${PUBLIC_URL}",
     "INVITE_ONLY": "1",
     // Everyone shares 10,000 neurons a day, and a message costs about 16.
     "DAILY_MESSAGES": "60",
@@ -28,12 +29,12 @@
   "env": {
     // For trying out accounts with made-up people. It has no SurrealDB login and no photo storage, so it can't reach real data.
     "staging": {
-      "name": "pa-worker-staging",
+      "name": "${WORKER_NAME}-staging",
       "ai": { "binding": "AI" },
-      "d1_databases": [{ "binding": "ACCOUNTS", "database_name": "keel-accounts-staging", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+      "d1_databases": [{ "binding": "ACCOUNTS", "database_name": "keel-accounts-staging", "database_id": "${STAGING_D1_DATABASE_ID}", "migrations_dir": "migrations" }],
       "durable_objects": { "bindings": [{ "name": "HASHER", "class_name": "Hasher" }] },
       "vars": {
-        "PUBLIC_URL": "https://pa-worker-staging.example.workers.dev",
+        "PUBLIC_URL": "${STAGING_PUBLIC_URL}",
         "INVITE_ONLY": "1",
         "DAILY_MESSAGES": "3",
         "OWNER_ID": "me",
