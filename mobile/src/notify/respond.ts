@@ -1,4 +1,4 @@
-import { addDays, dayOf, isClosed, zoneFor, type Entry, type Zone } from "@pa/shared";
+import { addDays, dayOf, isClosed, markCheck, trackerOf, zoneFor, type Check, type Entry, type Zone } from "@pa/shared";
 import type { Core } from "../core/core";
 import type { LocalMessage } from "../data/storage";
 import { plainText } from "../util/text";
@@ -10,6 +10,8 @@ export type Reply = {
   entryId?: string;
   open?: string;
   turn?: string;
+  /** The dose or habit it rang for. */
+  slot?: Planned["slot"];
   /** Typed straight into the notification. */
   text?: string;
   /** Tells one tap from the next: Android can report the same one twice. */
@@ -38,6 +40,12 @@ export async function respond(core: Core, r: Reply): Promise<string | undefined>
   }
   if (r.entryId && r.action !== "open") {
     const e = data.get().entries.get(r.entryId);
+    if (e && r.slot && trackerOf(e) === "check" && r.action === "done") {
+      // The one that rang, also when an earlier one is still open or it is past midnight by now.
+      const check = e.attrs!.check as Check;
+      if (check.slots[r.slot.i]) edits.set(e.id, { attrs: { check: markCheck(check, r.slot.day, r.slot.i, 1) } });
+      return undefined;
+    }
     const day = e && dayOf(e, zone);
     // This turn was done, or moved, since it rang.
     if (!e || (e.attrs?.repeat && r.turn && day && day > r.turn)) return undefined;
@@ -69,7 +77,7 @@ export function outdated(shown: Array<{ id: string; entryId?: string; turn?: str
 
 /** What the quick capture says once something was written into it. */
 export function captured(core: Core): string {
-  const last = [...core.data.get().messages.values()].reduce<LocalMessage | undefined>((a, b) => (a && a.created_at > b.created_at ? a : b), undefined);
+  const last = [...core.data.get().messages.values()].filter((m) => !m.deleted_at && !m.thread).reduce<LocalMessage | undefined>((a, b) => (a && a.created_at > b.created_at ? a : b), undefined);
   if (last?.role !== "assistant") return "Noted. Keel sorts it as soon as it can.";
   const titles = [...new Set((last.receipt?.changes ?? []).flatMap((c) => c.title ?? []))].join(", ");
   return plainText(last.content).trim() || (titles ? `Saved: ${titles}` : "Noted.");

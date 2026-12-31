@@ -1,4 +1,4 @@
-import { bucketise, dayOf, inEveryBrief, isActionable, isClosed, nextTurns, timeOf, addDays, rhythmOf, type Entry, type Settings, type Zone } from "@pa/shared";
+import { bucketise, clockOf, dayOf, inEveryBrief, isActionable, isClosed, nextTurns, timeOf, addDays, isTracked, marksOn, rhythmOf, timerLeft, trackerOf, type Check, type Timer, type Entry, type Settings, type Zone } from "@pa/shared";
 import { clock, whenLabel } from "../data/format";
 import type { Prefs } from "../data/storage";
 
@@ -12,6 +12,12 @@ export type Planned = {
   body: string;
   /** What a tap opens. */
   entryId?: string;
+  /** Finishing it is the only thing to do: "tomorrow" makes no sense for a timer. */
+  once?: true;
+  /** Which dose or habit of which day this is about. */
+  slot?: { day: string; i: number };
+  /** There is nothing to answer, only to open. */
+  tool?: true;
   open?: "brief" | "review";
   /** The day the item was on. A repeating one may have moved on by the time someone answers. */
   turn?: string;
@@ -47,7 +53,20 @@ function hash(s: string): string {
 
 /** Everything the phone should ring for, worked out from scratch. */
 export function planNotifications(p: Input): Planned[] {
-  const items = [...p.entries.values()].flatMap((e) => (isActionable(e) && !isClosed(e) ? forItem(e, p) : []));
+  const items = [...p.entries.values()].flatMap((e) => {
+    try {
+      return [...(isActionable(e) && !isClosed(e) ? forItem(e, p) : []), ...(isTracked(e) ? forTracker(e, p) : [])];
+    } catch (x) {
+      // One odd item must not keep all the others from ringing.
+      console.warn("no reminder for an item", x instanceof Error ? x.message : x);
+      return [];
+    }
+  });
+  // What a small tool has asked to be rung for.
+  for (const e of p.entries.values()) {
+    const alarm = e.kind === "tool" && !e.deleted_at ? (e.attrs?.alarm as { at: string; title: string } | undefined) : undefined;
+    if (alarm && Date.parse(alarm.at) > p.now.getTime()) items.push({ id: `${e.id}:${hash([alarm.at, alarm.title].join("\n"))}`, at: new Date(alarm.at).toISOString(), channel: p.prefs.alarms ? "alarms" : "reminders", title: alarm.title || e.title, body: e.title, entryId: e.id, tool: true });
+  }
   items.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.title < b.title ? -1 : 1));
   return [...items.slice(0, MAX_ITEMS), ...rhythm(p)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
@@ -61,6 +80,24 @@ function forItem(e: Entry, p: Input): Planned[] {
   const again = snooze?.for && snooze.for === dayOf(e, zone) ? forTurn({ ...e, remind_at: snooze.until }, p) : undefined;
   const last = addDays(today, DAYS_AHEAD);
   return [...(again ? [again] : []), ...rings.filter((r, i) => i < TURNS_AHEAD || zone.toLocal(r.at).date < last)];
+}
+
+/** A timer rings when it ends, a daily check at each of its times that is still open. */
+function forTracker(e: Entry, { now, zone, prefs, projectOf }: Input): Planned[] {
+  const body = projectOf(e.id)?.title;
+  const ring = (at: string, title: string, text: string, channel: Channel, slot?: Planned["slot"]): Planned[] =>
+    Date.parse(at) > now.getTime() ? [{ id: `${e.id}:${hash([at, channel, title, text].join("\n"))}`, at: new Date(at).toISOString(), channel, title, body: text, entryId: e.id, once: true, ...(slot ? { slot } : {}) }] : [];
+  if (trackerOf(e) === "timer") {
+    const t = e.attrs!.timer as Timer;
+    return t.end && timerLeft(t, now) ? ring(t.end, `${e.title}: time's up`, [clockOf(t.secs), body].filter(Boolean).join(" · "), prefs.alarms ? "alarms" : "reminders") : [];
+  }
+  if (trackerOf(e) !== "check") return [];
+  const check = e.attrs!.check as Check;
+  const today = zone.toLocal(now).date;
+  return Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(today, i)).flatMap((day) => {
+    const marks = marksOn(check, day);
+    return check.slots.flatMap((s, i) => (s.at && marks[i] === null ? ring(zone.toIso(day, s.at), e.title, s.name ? s.name[0].toUpperCase() + s.name.slice(1)   : "Time for it", "reminders", { day, i }) : []));
+  });
 }
 
 function forTurn(e: Entry, { prefs, now, zone, projectOf }: Input): Planned | undefined {

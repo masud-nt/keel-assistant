@@ -128,3 +128,10 @@ it("doesn't believe what was scheduled before a start, since Android drops alarm
   const planned = ["a:1", "b:2"].map((id) => ({ id }) as Planned);
   expect(difference(planned, ["a:1", "c:9", "capture"], true)).toEqual({ add: planned, cancel: ["c:9"] });
 });
+it("done on a dose ticks off the one that rang, also after midnight", async () => {
+  const { core, get } = setup();
+  core.edits.act([{ do: "add", kind: "medicine", title: "Napa", check: ["breakfast 9:00", "dinner 20:00"] }]);
+  const id = [...core.data.get().entries.values()].find((e) => e.title === "Napa")!.id;
+  await respond(core, { action: "done", entryId: id, slot: { day: "2026-12-29", i: 1 } });
+  expect((get(id).attrs!.check as { marks: object }).marks).toEqual({ "2026-12-29": [null, 1] });
+});

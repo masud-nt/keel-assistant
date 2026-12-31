@@ -93,3 +93,16 @@ it("the morning notification names what is in every brief", () => {
   expect(body([pinned, make({ title: "Connectors", attrs: { brief: true } }), make({ title: "Call", scheduled_for: "2026-12-31" })])).toBe("1 thing. Start with Call. Still open: Pricing proposal and Connectors.");
   expect(body([make({ title: "Today's", scheduled_for: "2026-12-31", attrs: { brief: true } })])).toBe("1 thing. Start with Today's.");
 });
+it("a timer rings when it ends, a daily check at each open time", () => {
+  const eggs = make({ kind: "timer", title: "Eggs", status: undefined, attrs: { timer: { secs: 360, end: "2026-12-30T05:06:00.000Z" } } });
+  expect(brief(plan([eggs]))).toEqual([["Eggs: time's up", "12-30 11:06", "alarms", "6:00"]]);
+  expect(plan([{ ...eggs, attrs: { timer: { secs: 360, left: 100 } } }])).toEqual([]);
+  const napa = make({ kind: "medicine", title: "Napa", status: undefined, attrs: { check: { slots: [{ name: "breakfast", at: "09:00" }, { name: "dinner", at: "20:00" }, { name: "any" }], marks: { "2026-12-30": [null, 1] } } } });
+  expect(brief(plan([napa])).slice(0, 3)).toEqual([["Napa", "12-31 09:00", "reminders", "Breakfast"], ["Napa", "12-31 20:00", "reminders", "Dinner"], ["Napa", "01-01 09:00", "reminders", "Breakfast"]]);
+});
+it("rings for a timer whatever else is known about it, and one odd item doesn't silence the rest", () => {
+  const timer = { secs: 360, end: "2026-12-30T05:06:00.000Z" };
+  expect(brief(plan([make({ title: "Eggs", priority: "urgent", attrs: { timer } })])).map((x) => x[0])).toEqual(["Eggs: time's up"]);
+  const call = make({ title: "Bank", remind_at: at("16:00") });
+  expect(plan([make({ kind: "x", status: undefined, attrs: { check: { slots: [{ name: "a", at: "9am" }] } } }), make({ remind_at: at("16:30"), scheduled_for: "2026-12-30", attrs: { snooze: { until: "soon", for: "2026-12-30" } } }), call]).map((x) => x.title)).toEqual(["Bank"]);
+});

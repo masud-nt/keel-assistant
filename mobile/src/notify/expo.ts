@@ -34,7 +34,7 @@ export function whenTapped(go: (path: string) => void): () => void {
   };
 }
 
-type Attached = { entryId?: string; open?: string; turn?: string };
+type Attached = { entryId?: string; open?: string; turn?: string; slot?: Planned["slot"] };
 /** A task gets it the way Android keeps it, as text. Everywhere else expo-notifications has unpacked it already. */
 function attachedTo(n: N.Notification): Attached {
   const content = n.request.content as { data?: Attached | null; dataString?: string };
@@ -90,6 +90,7 @@ async function prepare(): Promise<void> {
     { identifier: "snooze", buttonTitle: "In an hour", options: quiet },
     { identifier: "tomorrow", buttonTitle: "Tomorrow", options: quiet },
   ]);
+  await N.setNotificationCategoryAsync("once", [{ identifier: "done", buttonTitle: "Done", options: quiet }]);
   await N.setNotificationCategoryAsync("event", [{ identifier: "tomorrow", buttonTitle: "Move to tomorrow", options: quiet }]);
   await N.setNotificationCategoryAsync("capture", [{ identifier: "capture", buttonTitle: "Write", textInput: { placeholder: "What's on your mind?", submitButtonTitle: "Save" }, options: quiet }]);
 }
@@ -97,7 +98,7 @@ async function prepare(): Promise<void> {
 const schedule = (p: Planned, event: boolean) =>
   N.scheduleNotificationAsync({
     identifier: p.id,
-    content: { title: p.title, body: p.body, data: { ...(p.entryId ? { entryId: p.entryId } : {}), ...(p.open ? { open: p.open } : {}), ...(p.turn ? { turn: p.turn } : {}) } satisfies Attached, sound: "default", ...(p.entryId ? { categoryIdentifier: event ? "event" : "item" } : {}), ...(p.channel === "alarms" ? { priority: N.AndroidNotificationPriority.MAX } : {}) },
+    content: { title: p.title, body: p.body, data: { ...(p.entryId ? { entryId: p.entryId } : {}), ...(p.open ? { open: p.open } : {}), ...(p.turn ? { turn: p.turn } : {}), ...(p.slot ? { slot: p.slot } : {}) } satisfies Attached, sound: "default", ...(p.entryId && !p.tool ? { categoryIdentifier: p.once ? "once" : event ? "event" : "item" } : {}), ...(p.channel === "alarms" ? { priority: N.AndroidNotificationPriority.MAX } : {}) },
     trigger: { type: N.SchedulableTriggerInputTypes.DATE, date: new Date(p.at), channelId: p.channel, delivery: p.channel === "alarms" ? "alarmClock" : "bestEffort" },
   });
 

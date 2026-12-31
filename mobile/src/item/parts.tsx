@@ -10,14 +10,14 @@ import { pickFromCamera, pickFromLibrary, type Picked } from "../media/expoMedia
 import { keepPhoto } from "../media/photos";
 import { EDGE, radius, useColors } from "../theme/theme";
 import { EditText, MenuRow, Rich, Rule, Section, Working } from "../ui/bits";
-import { Button, Chip } from "../ui/Button";
+import { Button, Chip, Dot, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import type { IconName } from "../ui/icons";
 import { ItemRow } from "../ui/ItemRow";
 import { closeSheet, openSheet, showToast } from "../ui/overlay";
 import { Photo } from "../ui/Photo";
 import { Press } from "../ui/Press";
-import { openMove, openPriority, openReminder, openRepeat, openWhen, useRows, useWhenText } from "../ui/sheets";
+import { openMove, openPriority, openProject, openReminder, openRepeat, openWhen, useRows, useWhenText } from "../ui/sheets";
 import { T } from "../ui/Text";
 import { linksIn } from "../util/text";
 
@@ -42,6 +42,8 @@ export function Facts({ e }: { e: Entry }) {
     { icon: "bell", label: "Reminder", value: when.remind, add: "Reminder", open: () => openReminder(e, (remind_at) => set({ remind_at })) },
     { icon: "alarm", label: "Priority", value: e.priority && e.priority !== "normal" ? PRIORITY[e.priority] : undefined, add: "Priority", open: () => openPriority(e.priority, (priority) => set({ priority })) },
     { icon: "repeat", label: "Repeats", value: repeat, add: "Repeat", open: () => openRepeat(e, (rule) => set({ attrs: { repeat: rule } })) },
+    ...(e.due_at && !event ? [{ icon: "lock" as const, label: "Deadline", value: e.attrs?.deadline === "fixed" ? "Fixed" : e.attrs?.deadline === "flexible" ? "Flexible" : undefined, add: "Fixed deadline", open: () => set({ attrs: { deadline: e.attrs?.deadline === "fixed" ? "flexible" : e.attrs?.deadline === "flexible" ? null : "fixed" } }) }] : []),
+    ...(event ? [] : [{ icon: "repeat" as const, label: "Without an end", value: e.attrs?.ongoing === true ? "Ongoing" : undefined, add: "Ongoing", open: () => set({ attrs: { ongoing: e.attrs?.ongoing === true ? null : true } }) }]),
     { icon: "sunrise", label: "Morning brief", value: e.attrs?.brief === true ? "Every day" : undefined, add: "Every brief", open: () => set({ attrs: { brief: e.attrs?.brief === true ? null : true } }) },
     ...(event ? [] : [{ icon: "hourglass" as const, label: "Waiting", value: waiting ? (people[0] ? `On ${people[0]}` : "On someone") : undefined, add: "Waiting", open: () => set({ status: waiting ? "open" : "waiting" }) }]),
   ];
@@ -88,6 +90,41 @@ export function People({ e }: { e: Entry }) {
       {people.map((name) => (
         <Chip key={name} icon="person" label={name} onPress={() => open(name)} />
       ))}
+    </View>
+  );
+}
+
+/** Where a person belongs, and what they do there. */
+export function Seats({ e }: { e: Entry }) {
+  const { edits } = useCore();
+  const c = useColors();
+  const index = useIndex();
+  const roles = (e.attrs?.roles ?? {}) as Record<string, string>;
+  const seats = index.projectsOf(e.id);
+  return (
+    <View style={{ marginTop: 18 }}>
+      {seats.length ? (
+        <View style={{ backgroundColor: c.surface, borderRadius: radius.card, paddingHorizontal: 16, paddingVertical: 2 }}>
+          {seats.map((p, i) => (
+            <View key={p.id}>
+              {i ? <Rule inset={22} /> : null}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 54 }}>
+                <Dot color={c.hues[index.hueOf(p.id)]} size={10} />
+                <View style={{ flex: 1, paddingVertical: 8 }}>
+                  <T v="item" lines={1} onPress={() => router.push({ pathname: "/project/[id]", params: { id: p.id } })}>
+                    {p.title}
+                  </T>
+                  <EditText v="small" value={roles[p.id] ?? ""} placeholder="Role" maxLength={60} accessibilityLabel={`Role at ${p.title}`} onSave={(role) => edits.set(e.id, { attrs: { roles: { ...roles, [p.id]: role } } })} />
+                </View>
+                <IconButton icon="close" size={17} label={`Take out of ${p.title}`} onPress={() => edits.unseat(e.id, p.id)} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      <View style={{ flexDirection: "row", marginTop: seats.length ? 12 : 0 }}>
+        <Chip icon="plus" label={seats.length ? "Another project" : "Add to a project"} onPress={() => openProject(undefined, (to) => to && edits.seat(e.id, to))} />
+      </View>
     </View>
   );
 }
